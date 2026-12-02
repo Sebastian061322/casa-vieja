@@ -1623,36 +1623,99 @@ async function addComboSale(){
   }
 }
 
-async function deleteSale(id){
-  const existing=DB.sales.find(s=>s.id===id);
-  if(existing && (existing.combo?.length || invEvs().some(e=>e.saleId===id&&poolOpening(e.loteId)))){alert('Esta venta tiene bolsas/lotes vinculados. Se conserva para evitar una devolución incorrecta de stock. Corrige sus datos con Editar; la anulación física necesita conciliación de movimientos.');return;}
-  if(!confirm('¿Eliminar esta venta? El stock se devolverá.')) return;
-  const sale = DB.sales.find(s=>s.id===id);
-  let product = null, base = null, mv = null;
-  if(sale){
-    product = productById(sale.productId);
-    if(product){
-      base = product.baseProductId ? baseProductById(product.baseProductId) : null;
-      if(base){
-        const bagsBack = sale.qty * (product.unitsPerSale||1);
-        base.stock += bagsBack;
-        mv = { id: uid(), date: todayStr(), productId: base.id, productName: base.name, type:'entrada', qty: bagsBack, reason:'Reversión de venta eliminada: ' + product.name };
-      } else {
-        product.stock += sale.qty;
-        mv = { id: uid(), date: todayStr(), productId: sale.productId, productName: sale.productName, type:'entrada', qty: sale.qty, reason:'Reversión de venta eliminada' };
+function saleUsedSharedStock(loteId, sale, events){
+  if(events.some(e=>e.loteId===loteId&&e.kind==='kg_sale')) return true;
+  const opening=poolOpening(loteId);
+  return Boolean(opening&&opening.ts>0&&opening.ts<=sale.createdAt);
+}
+
+function saleEventWasRecounted(event){
+  return invEvs().some(next=>{
+    if(next.ts<=event.ts) return false;
+    if(event.kind==='kg_sale'){
+      return next.loteId===event.loteId&&['kg_adjust','kg_pool_open'].includes(next.kind);
+    }
+    if(event.kind==='bag_out_sale'){
+      return next.kind==='bag_adjust'&&next.loteId===event.loteId&&next.grind===event.grind&&next.size===event.size;
+    }
+    return event.kind==='sup_use_sale'&&next.kind==='sup_adjust'&&next.itemId===event.itemId;
+  });
+}
+
+function planSaleDeletion(sale){
+  const linked=invEvs().filter(e=>e.saleId===sale.id&&e.qty<0&&
+    ['kg_sale','bag_out_sale','sup_use_sale'].includes(e.kind));
+  const undo=linked.filter(e=>!saleEventWasRecounted(e));
+  const counters=new Map();
+  let uncertain=false;
+  const restore=(record,action,qty)=>{
+    if(!record||!Number.isSafeInteger(qty)||qty<=0||!Number.isFinite(Number(record.stock))){
+      uncertain=true;
+      return;
+    }
+    const key=action+'|'+record.id;
+    counters.set(key,{record,action,qty:(counters.get(key)?.qty||0)+qty});
+  };
+
+  const isBox=/^Box navideño(?:\s|$)/i.test(sale.productName)||sale.combo?.some(line=>line.boxLabel);
+  if(isBox){
+    // Ambas versiones del box guardan la salida de cada contador anterior con el ID exacto de la venta.
+    const reason=sale.productName+' · '+sale.id;
+    for(const movement of DB.movements.filter(m=>m.type==='salida'&&m.reason===reason)){
+      restore(baseProductById(movement.productId),'updateBaseProduct',Number(movement.qty));
+    }
+    if(!linked.length) uncertain=true;
+  }else if(sale.combo?.length){
+    for(const line of sale.combo){
+      if(!line.baseId||!line.loteId){uncertain=true;continue;}
+      if(!saleUsedSharedStock(line.loteId,sale,linked)){
+        restore(baseProductById(line.baseId),'updateBaseProduct',1);
       }
-      DB.movements.push(mv);
+    }
+  }else if(!saleUsedSharedStock(sale.loteIdUsed,sale,linked)){
+    const product=productById(sale.productId);
+    if(product?.baseProductId){
+      restore(baseProductById(product.baseProductId),'updateBaseProduct',sale.qty*(product.unitsPerSale||1));
+    }else{
+      restore(product,'updateProduct',Number(sale.qty));
     }
   }
-  DB.sales = DB.sales.filter(s=>s.id!==id);
-  const removedInvIds = invRemoveSaleEvents(id);
+  return {eventIds:undo.map(e=>e.id),counters:[...counters.values()],recounted:linked.length-undo.length,uncertain};
+}
+
+async function deleteSale(id){
+  const sale=DB.sales.find(s=>s.id===id);
+  if(!sale) return;
+  const plan=planSaleDeletion(sale);
+  const label=[sale.customer,sale.productName,fmtDate(sale.date),money(sale.total)].filter(Boolean).join(' · ');
+  const details=['¿Eliminar esta venta?',label,'Se quitará del historial y se devolverán las existencias identificadas para este registro.'];
+  if(plan.recounted) details.push('Las existencias con un conteo posterior conservarán ese conteo.');
+  if(plan.uncertain) details.push('Hay descuentos antiguos sin respaldo suficiente. Esas existencias se revisan con un conteo físico.');
+  if(!confirm(details.join('\n\n'))) return;
+  if(!DB.sales.some(s=>s.id===id)) return;
+
+  const eventIds=new Set(plan.eventIds);
+  const operations=[];
+  if(eventIds.size){
+    DB.inv_events=invEvs().filter(e=>!eventIds.has(e.id));
+    if(remoteVersion>=3.1) operations.push(['deleteItems',{collection:'inv_events',ids:[...eventIds]}]);
+    else for(const eventId of eventIds) operations.push(['deleteItem',{collection:'inv_events',id:eventId}]);
+  }
+  for(const {record,action,qty} of plan.counters){
+    record.stock=Number(record.stock)+qty;
+    const movement={
+      id:uid(),date:todayStr(),productId:record.id,productName:record.name,
+      type:'entrada',qty,reason:'Reversión de venta eliminada: '+sale.productName+' · '+sale.id
+    };
+    DB.movements.push(movement);
+    operations.push([action,record],['addMovement',movement]);
+  }
+  DB.sales=DB.sales.filter(s=>s.id!==id);
+  operations.push(['deleteSale',{id}]);
   saveDB(false);
+  await Promise.all(operations.map(([action,payload])=>syncRemote(action,payload)));
   renderVentas();
-  await syncRemote('deleteSale', {id});
-  await syncDeleteItems('inv_events', removedInvIds);
-  if(base) await syncRemote('updateBaseProduct', base);
-  else if(product) await syncRemote('updateProduct', product);
-  if(mv) await syncRemote('addMovement', mv);
+  showSyncBanner(isConnected()?'Venta eliminada. Revisa el estado de guardado en Sheets.':'Venta eliminada en este navegador.',false);
 }
 
 async function markPaid(id){

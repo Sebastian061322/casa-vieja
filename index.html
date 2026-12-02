@@ -629,7 +629,7 @@ async function syncRemote(action, payload) {
 }
 
 function normalizeProduct(p) { return { id: String(p.id), name: String(p.name || ''), price: Number(p.price) || 0, cost: Number(p.cost) || 0, stock: Number(p.stock) || 0, minStock: Number(p.minStock) || 0, weightGrams: Number(p.weightGrams) || 0, packagingCost: Number(p.packagingCost) || 0, grindType: String(p.grindType || 'molido'), baseProductId: String(p.baseProductId || ''), unitsPerSale: Number(p.unitsPerSale) || 1 }; }
-function normalizeSale(s) { return { id: String(s.id), createdAt: Number(s.createdAt) || Date.now(), date: String(s.date || '').slice(0, 10), productId: String(s.productId || ''), productName: String(s.productName || ''), qty: Number(s.qty) || 0, unitPrice: Number(s.unitPrice) || 0, total: Number(s.total) || 0, unitCostUsed: Number(s.unitCostUsed) || 0, loteIdUsed: String(s.loteIdUsed || ''), channel: String(s.channel || ''), customer: String(s.customer || ''), phone: String(s.phone || ''), paymentStatus: String(s.paymentStatus || 'Pendiente'), deliveryStatus: String(s.deliveryStatus || 'Pendiente'), deliveryCost: Number(s.deliveryCost) || 0, deliveryCharged: Number(s.deliveryCharged) || 0, zone: String(s.zone || ''), profit: Number(s.profit) || 0, combo: Array.isArray(s.combo) ? s.combo.map(c => ({ grindType: String(c.grindType || ''), loteId: String(c.loteId || ''), loteName: String(c.loteName || ''), unitCost: Number(c.unitCost) || 0, baseId: String(c.baseId||''), weightGrams: Number(c.weightGrams)||0 })) : [] }; }
+function normalizeSale(s) { return { id: String(s.id), createdAt: Number(s.createdAt) || Date.now(), date: String(s.date || '').slice(0, 10), productId: String(s.productId || ''), productName: String(s.productName || ''), qty: Number(s.qty) || 0, unitPrice: Number(s.unitPrice) || 0, total: Number(s.total) || 0, unitCostUsed: Number(s.unitCostUsed) || 0, loteIdUsed: String(s.loteIdUsed || ''), channel: String(s.channel || ''), customer: String(s.customer || ''), phone: String(s.phone || ''), paymentStatus: String(s.paymentStatus || 'Pendiente'), deliveryStatus: String(s.deliveryStatus || 'Pendiente'), deliveryCost: Number(s.deliveryCost) || 0, deliveryCharged: Number(s.deliveryCharged) || 0, zone: String(s.zone || ''), profit: Number(s.profit) || 0, combo: Array.isArray(s.combo) ? s.combo.map(c => ({ grindType: String(c.grindType || ''), loteId: String(c.loteId || ''), loteName: String(c.loteName || ''), unitCost: Number(c.unitCost) || 0, baseId: String(c.baseId||''), weightGrams: Number(c.weightGrams)||0, ...(c.boxLabel?{boxLabel:String(c.boxLabel),boxQty:Number(c.boxQty)||0,boxItemId:String(c.boxItemId||'')}: {}) })) : [] }; }
 function normalizeAd(a) { return { id: String(a.id), date: String(a.date || '').slice(0, 10), platform: String(a.platform || ''), campaign: String(a.campaign || ''), amount: Number(a.amount) || 0, messages: Number(a.messages) || 0 }; }
 function normalizeExpense(x) { return { id: String(x.id), date: String(x.date || '').slice(0, 10), category: String(x.category || ''), description: String(x.description || ''), amount: Number(x.amount) || 0, provider: String(x.provider || '') }; }
 function normalizeLote(l) {
@@ -1150,6 +1150,21 @@ function productOptionsHTML(selectedId){
 }
 
 function onSaleProductChange(){
+  const panel=qs('sf-box-block');
+  const box=boxMode();
+  if(panel) panel.hidden=!box;
+  const dispatch=qs('sf-dispatch')?.parentElement;
+  if(dispatch) dispatch.hidden=box;
+  if(box){
+    qs('sf-price-label').textContent='Precio por box (S/)';
+    qs('sf-qty-label').textContent='Cantidad de boxes';
+    qs('sf-price').value='';
+    qs('sf-price').dataset.boxSuggested='';
+    renderBoxCoffeeRows();
+    return;
+  }
+  qs('sf-qty-label').textContent='Cantidad';
+  if(!qs('sf-combo-toggle')?.checked) qs('sf-price-label').textContent='Precio unitario (S/)';
   const p = productById(val('sf-product'));
   if(p){ 
     qs('sf-price').value = p.price; 
@@ -1174,21 +1189,22 @@ function renderVentas(){
       </div>
 
       <div class="form-grid">
-        <div><label>Fecha</label><input type="date" id="sf-date" value="${todayStr()}"></div>
-        <div id="sf-product-field"><label>Producto</label><select id="sf-product" onchange="onSaleProductChange()">${productOptionsHTML()}</select></div>
-        <div id="sf-qty-field"><label>Cantidad</label><input type="number" id="sf-qty" min="1" value="1"></div>
-        <div><label id="sf-price-label">Precio unitario (S/)</label><input type="number" id="sf-price" step="0.01" value="0" onchange="updateComboPreview()"></div>
+        <div><label>Fecha</label><input type="date" id="sf-date" value="${todayStr()}" onchange="updateBoxQuote()"></div>
+        <div id="sf-product-field"><label>Producto</label><select id="sf-product" onchange="onSaleProductChange()">${productOptionsHTML()}${boxSeasonOpen()?'<optgroup label="Temporada de diciembre"><option value="'+BOX_PRODUCT+'">🎁 Box navideño</option></optgroup>':''}</select></div>
+        <div id="sf-qty-field"><label id="sf-qty-label">Cantidad</label><input type="number" id="sf-qty" min="1" value="1" oninput="updateBoxQuote()"></div>
+        <div><label id="sf-price-label">Precio unitario (S/)</label><input type="number" id="sf-price" step="0.01" value="0" oninput="updateComboPreview(); updateBoxQuote()"></div>
         <div><label>Canal</label><select id="sf-channel">${CHANNELS.map(c=>`<option>${c}</option>`).join('')}</select></div>
         <div><label>Cliente (opcional)</label><input type="text" id="sf-customer" placeholder="Nombre"></div>
         <div><label>Teléfono (opcional)</label><input type="text" id="sf-phone" placeholder="Ej: 987654321"></div>
         <div><label>Estado de pago</label><select id="sf-payment">${PAYMENT_STATUSES.map(s=>`<option>${s}</option>`).join('')}</select></div>
         <div><label>Estado de entrega</label><select id="sf-delivery">${DELIVERY_STATUSES.map(s=>`<option>${s}</option>`).join('')}</select></div>
-        <div><label>Costo real de envío (S/)</label><input type="number" id="sf-delcost" step="0.01" value="0" oninput="updateComboPreview()"></div>
-        <div><label>Cobrado al cliente por envío (S/)</label><input type="number" id="sf-delcharged" step="0.01" value="0" oninput="updateComboPreview()"></div>
+        <div><label>Costo real de envío (S/)</label><input type="number" id="sf-delcost" step="0.01" value="0" oninput="updateComboPreview(); updateBoxQuote()"></div>
+        <div><label>Cobrado al cliente por envío (S/)</label><input type="number" id="sf-delcharged" step="0.01" value="0" oninput="updateComboPreview(); updateBoxQuote()"></div>
         <div><label>Zona / dirección</label><input type="text" id="sf-zone" placeholder="Distrito, referencia"></div>
         ${invEnabled() ? `<div><label>Despacho</label><select id="sf-dispatch"><option value="lima">Lima (bolsa estándar)</option><option value="provincia">Provincia</option></select></div>` : ''}
       </div>
 
+      ${boxPanelHTML()}
       <div id="sf-combo-block" style="display:none; margin-top:10px; padding:14px; border:1px dashed var(--border); border-radius:8px;">
         <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
           <label style="margin:0;">Nombre del pack</label>
@@ -1222,7 +1238,7 @@ function renderVentas(){
         return `
         <div class="acc-fields">
           <div class="acc-field"><label>Teléfono</label><div>${phoneStr?'📱 '+esc(phoneStr):'—'}</div></div>
-          <div class="acc-field"><label>Producto</label><div>${esc(s.productName||'—')}${Array.isArray(s.combo) && s.combo.length>0 ? `<br><span style="font-size:0.72rem; opacity:0.85;">🔀 ${s.combo.map(c=>`${c.grindType==='grano'?'Grano':'Molido'} (${esc(c.loteName||'sin lote')})`).join(' + ')}</span>` : ''}</div></div>
+          <div class="acc-field"><label>Producto</label><div>${esc(s.productName||'—')}${s.combo?.some(c=>c.boxLabel) ? boxHistoryHTML(s) : Array.isArray(s.combo) && s.combo.length>0 ? `<br><span style="font-size:0.72rem; opacity:0.85;">🔀 ${s.combo.map(c=>`${c.grindType==='grano'?'Grano':'Molido'} (${esc(c.loteName||'sin lote')})`).join(' + ')}</span>` : ''}</div></div>
           <div class="acc-field"><label>Cantidad</label><div>${s.qty || 0}</div></div>
           <div class="acc-field"><label>Canal</label><div>${esc(s.channel || '—')}</div></div>
           <div class="acc-field"><label>Entrega</label><div>${pill(s.deliveryStatus)}</div></div>
@@ -1247,7 +1263,11 @@ function toggleComboMode(){
   qs('sf-qty-field').style.display = on ? 'none' : '';
   qs('sf-combo-block').style.display = on ? '' : 'none';
   qs('sf-price-label').textContent = on ? 'Precio total del pedido (S/)' : 'Precio unitario (S/)';
-  if(on) renderComboRows();
+  if(on){
+    qs('sf-box-block').hidden=true;
+    if(qs('sf-dispatch')) qs('sf-dispatch').parentElement.hidden=false;
+    renderComboRows();
+  }else if(boxMode()) onSaleProductChange();
 }
 
 function comboBasesHTML(grindType, selectedId){
@@ -1451,6 +1471,7 @@ async function addSale(){
   if(rapidFire('addSale')) return;
   const isCombo = qs('sf-combo-toggle') && qs('sf-combo-toggle').checked;
   if(isCombo) return addComboSale();
+  if(boxMode()) return addBoxSale();
 
   const productId = val('sf-product');
   const product = productById(productId);
@@ -1669,7 +1690,7 @@ function editSale(id) {
       <div class="card" style="width:90%; max-width:500px; max-height:90vh; overflow-y:auto; background:var(--surface);">
         <h3>Editar Venta: ${esc(sale.productName || 'Producto')}</h3><p class="hint">Al guardar se verifica la ganancia con los costos históricos de todas las bolsas. No cambia el inventario.</p>
         ${saleAuditHTML(sale)}
-        ${Array.isArray(sale.combo) && sale.combo.length>0 ? `
+        ${sale.combo?.some(c=>c.boxLabel) ? boxHistoryHTML(sale) : Array.isArray(sale.combo) && sale.combo.length>0 ? `
         <div style="background:rgba(92,127,143,0.12); border-left:4px solid var(--accent-blue,#5C7F8F); padding:8px 12px; margin-bottom:12px; border-radius:4px; font-size:0.85rem;">
           🔀 <b>Venta combinada</b> — ${sale.combo.map(c=>`${c.grindType==='grano'?'Grano':'Molido'} (${esc(c.loteName||'sin lote')}, costo ${money(c.unitCost)})`).join(' + ')}
           <br><span style="opacity:0.75;">La composición y sus costos históricos se conservan. Si necesitas corregir bolsas o lotes, concilia sus movimientos antes de sustituir el pedido.</span>
@@ -2859,7 +2880,7 @@ function describeGroup(g){
   if(by('kg_loose').length){ const e=by('kg_loose')[0]; return 'Salida suelta: −'+Math.abs(e.qty)+' kg · '+e.note+' · '+loteName(e.loteId); }
   if(by('kg_pool_open').length){const e=by('kg_pool_open')[0];return 'Inicio del saldo compartido · '+loteName(e.loteId)+' · '+e.note;}
   if(by('kg_adjust').length){ const e=by('kg_adjust')[0]; return 'Conteo de café '+loteName(e.loteId)+': ajuste '+sg(e.qty)+' kg'; }
-  if(g.some(e=>e.saleId)){ const bags=sum(by('bag_out_sale').map(e=>-e.qty))+sum(by('kg_sale').map(e=>e.size>0?Math.round(-e.qty*1000/e.size):0)); return 'Venta: −'+bags+' bolsas'+(by('sup_use_sale').length?' y bolsa de despacho':''); }
+  if(g.some(e=>e.saleId)){ const bags=sum(by('bag_out_sale').map(e=>-e.qty))+sum(by('kg_sale').map(e=>e.size>0?Math.round(-e.qty*1000/e.size):0)); return 'Venta: −'+bags+' bolsas'+(by('sup_use_sale').length?' e insumos de empaque':''); }
   if(by('bag_loose').length){ const e=by('bag_loose')[0]; return 'Bolsas listas: −'+Math.abs(e.qty)+' ('+e.note+') · '+e.size+' g '+gl(e); }
   if(by('bag_adjust').length){ const e=by('bag_adjust')[0]; return 'Conteo de bolsas '+e.size+' g '+gl(e)+': ajuste '+sg(e.qty); }
   if(by('sup_in').length){ const e=by('sup_in')[0], it=invItemById(e.itemId); return 'Compra: +'+e.qty+' '+(it?it.name:'insumo')+' · '+money(e.cost); }
@@ -3611,7 +3632,7 @@ function saleAuditHTML(s){
   const cost = saleCostCents(s), profit = saleProfit(s);
   if(cost===null || profit===null) return '<p class="hint">Costo histórico incompleto. No se puede verificar el margen.</p>';
   const gross = (cents(s.total)-cost)/100;
-  return '<p class="hint">Costo histórico de todas las bolsas: <b>'+money(cost/100)+'</b> · Margen de productos: <b>'+money(gross)+'</b>'+
+  return '<p class="hint">Costo histórico '+(s.combo?.some(c=>c.boxLabel)?'del box':'de todas las bolsas')+': <b>'+money(cost/100)+'</b> · Margen de productos: <b>'+money(gross)+'</b>'+
     (s.total>0?' ('+(gross/s.total*100).toFixed(1)+'%)':'')+'<br>Después del delivery: <b>'+money(profit)+'</b>. No incluye otros gastos ni acredita un cobro.</p>';
 }
 
@@ -3669,7 +3690,7 @@ function sharedProductAvailable(p){
   const bags=l?sharedAvailable(l.id,p.grindType||'molido',size):null;
   return bags===null?null:Math.floor(bags/(p.unitsPerSale||1));
 }
-function planCoffeeSale(parts,dispatch,packs,bagsPerPack,sale){
+function planCoffeeSale(parts,dispatch,packs,bagsPerPack,sale,extras=new Map()){
   if(parts.some(p=>poolOpening(p.loteId)) && isConnected() && remoteVersion<3.1) throw Error('Comprueba que Apps Script admita inv_events antes de vender con saldo compartido.');
   const evs=[], bulkUsed={}, readyUsed={}, supplyUsed={};
   const useSupply=(item,n)=>{if(item)supplyUsed[item.id]=(supplyUsed[item.id]||0)+n;};
@@ -3703,7 +3724,8 @@ function planCoffeeSale(parts,dispatch,packs,bagsPerPack,sale){
     }
   }
   const role=dispatch==='provincia'?'disp_prov':(bagsPerPack>=3?'disp_tripack':'disp_unit');
-  useSupply(invFindItem(role,0),packs||1);
+  if(dispatch!=='box') useSupply(invFindItem(role,0),packs||1);
+  for(const [itemId,entry] of extras) useSupply(invItemById(itemId),entry.n);
   for(const [itemId,n] of Object.entries(supplyUsed)){
     if(itemStock(itemId)<n) throw Error('No alcanza el insumo '+(invItemById(itemId)?.name||'de empaque')+'.');
     evs.push(mkEvent('sup_use_sale',{qty:-n,itemId,saleId:sale.id,date:sale.date}));
@@ -3759,6 +3781,304 @@ async function savePoolCount(loteId){
   const delta=(Math.round(kg*1000)-poolGrams(loteId))/1000;
   const ev=mkEvent(poolOpening(loteId)?'kg_adjust':'kg_pool_open',{qty:delta,loteId,date,note:'Conteo compartido: '+kg+' kg. '+note});
   await commitInvEvents([ev]); showSyncBanner('Conteo guardado localmente. Revisa el estado de Sheets antes de continuar en otro equipo.',false);
+}
+
+/* ============ BOX NAVIDEÑO · DICIEMBRE 2026 ============ */
+const BOX_PRODUCT = '__cv_box_navidad__';
+const BOX_START = '2026-12-01';
+const BOX_END = '2026-12-31';
+const BOX_RECIPES = [
+  {"name":"Económico 1","price":75,"items":[{"name":"Café 500 g Gourmet","qty":1,"cost":20.78,"grams":500,"specialty":false},{"name":"Prensa","qty":1,"cost":9.84},{"name":"Stickers","qty":1,"cost":0.3},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Caja","qty":1,"cost":2.7}]},
+  {"name":"Económico 2","price":69,"items":[{"name":"Café 250 g Gourmet","qty":2,"cost":11.69,"grams":250,"specialty":false},{"name":"Taza","qty":1,"cost":1.85},{"name":"Stickers","qty":1,"cost":0.3},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Caja","qty":1,"cost":2.7}]},
+  {"name":"Económico 3","price":50,"items":[{"name":"Café 250 g Gourmet","qty":1,"cost":11.69,"grams":250,"specialty":false},{"name":"Taza","qty":1,"cost":1.85},{"name":"Stickers","qty":1,"cost":0.3},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Caja","qty":1,"cost":2.7}]},
+  {"name":"Económico 4","price":59,"items":[{"name":"Café 250 g Gourmet","qty":1,"cost":11.69,"grams":250,"specialty":false},{"name":"Prensa","qty":1,"cost":9.84},{"name":"Stickers","qty":1,"cost":0.3},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Caja","qty":1,"cost":2.7}]},
+  {"name":"Intermedio 1","price":85,"items":[{"name":"Café 500 g Gourmet","qty":1,"cost":20.78,"grams":500,"specialty":false},{"name":"Café 250 g Especialidad","qty":1,"cost":11.69,"grams":250,"specialty":true},{"name":"Taza","qty":1,"cost":1.85},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Intermedio 2","price":92,"items":[{"name":"Café 500 g Gourmet","qty":1,"cost":20.78,"grams":500,"specialty":false},{"name":"Café 250 g Especialidad","qty":1,"cost":11.69,"grams":250,"specialty":true},{"name":"Prensa","qty":1,"cost":9.84},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Intermedio 3","price":90,"items":[{"name":"Café 500 g Gourmet","qty":2,"cost":20.78,"grams":500,"specialty":false},{"name":"Taza","qty":1,"cost":1.85},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Intermedio 4","price":95,"items":[{"name":"Café 500 g Gourmet","qty":2,"cost":20.78,"grams":500,"specialty":false},{"name":"Prensa","qty":1,"cost":9.84},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Intermedio 5","price":99,"items":[{"name":"Café 500 g Gourmet","qty":1,"cost":20.78,"grams":500,"specialty":false},{"name":"Café 500 g Especialidad","qty":1,"cost":20.78,"grams":500,"specialty":true},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Intermedio 6","price":78,"items":[{"name":"Café 250 g Especialidad","qty":2,"cost":11.69,"grams":250,"specialty":true},{"name":"Taza","qty":1,"cost":1.85},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Intermedio 7","price":85,"items":[{"name":"Café 250 g Especialidad","qty":2,"cost":11.69,"grams":250,"specialty":true},{"name":"Prensa","qty":1,"cost":9.84},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Intermedio 8","price":120,"items":[{"name":"Café 250 g Gourmet","qty":3,"cost":11.69,"grams":250,"specialty":false},{"name":"Prensa","qty":1,"cost":9.84},{"name":"Taza","qty":4,"cost":1.85},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Exclusivo 1","price":115,"items":[{"name":"Café 500 g Gourmet","qty":3,"cost":20.78,"grams":500,"specialty":false},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Exclusivo 2","price":125,"items":[{"name":"Café 500 g Gourmet","qty":3,"cost":20.78,"grams":500,"specialty":false},{"name":"Taza","qty":1,"cost":1.85},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Exclusivo 3","price":135,"items":[{"name":"Café 500 g Gourmet","qty":3,"cost":20.78,"grams":500,"specialty":false},{"name":"Prensa","qty":1,"cost":9.84},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Exclusivo 4","price":120,"items":[{"name":"Café 500 g Especialidad","qty":2,"cost":20.78,"grams":500,"specialty":true},{"name":"Taza","qty":null,"cost":1.85},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Exclusivo 5","price":129,"items":[{"name":"Café 500 g Especialidad","qty":2,"cost":20.78,"grams":500,"specialty":true},{"name":"Prensa","qty":null,"cost":9.84},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3}]},
+  {"name":"Exclusivo 6","price":115,"items":[{"name":"Café 500 g Gourmet","qty":2,"cost":20.78,"grams":500,"specialty":false},{"name":"Prensa","qty":null,"cost":9.84},{"name":"Caja","qty":1,"cost":2.7},{"name":"Decoración","qty":1,"cost":2.65},{"name":"Stickers","qty":1,"cost":0.3},{"name":"Café 250 g Especialidad","qty":1,"cost":11.69,"grams":250,"specialty":true},{"name":"Taza","qty":1,"cost":1.85}]}
+];
+
+function boxInSeason(date){
+  return validDate(date) && date>=BOX_START && date<=BOX_END;
+}
+function boxToday(){
+  return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima',year:'numeric',month:'2-digit',day:'2-digit'})
+    .formatToParts(new Date()).filter(p=>p.type!=='literal').reduce((parts,p)=>({...parts,[p.type]:p.value}),{});
+}
+function boxSeasonOpen(){
+  const {year,month,day}=boxToday();
+  return boxInSeason(year+'-'+month+'-'+day);
+}
+function boxMode(){
+  return val('sf-product')===BOX_PRODUCT && !qs('sf-combo-toggle')?.checked;
+}
+const BOX_INCLUDED = [
+  {name:'Caja',qty:1,cost:2.70,match:/^caja(?: (?:de )?(?:navidad|navideña|decorativa))?$/i},
+  {name:'Stickers',qty:1,cost:0.30,match:/^stickers?(?: (?:de )?(?:navidad|navideños?|del box))?$/i},
+  {name:'Decoración',qty:1,cost:2.65,match:/^decoraci[oó]n(?: (?:de )?(?:navidad|navideña|del box))?$/i},
+];
+const BOX_ACCESSORIES = [
+  {name:'Taza',match:/^tazas?(?: navideñas?)?$/i},
+  {name:'Prensa',match:/^prensas?(?: francesa[s]?)?$/i},
+];
+function boxCoffeeCount(){
+  const n=Number(val('box-count'));
+  return Number.isInteger(n)&&n>=1&&n<=8?n:0;
+}
+function boxCoffeeLine(i){
+  const key='box-line-'+i;
+  const family=val(key+'-family');
+  const grams=Number(val(key+'-grams'));
+  return {name:'Café '+grams+' g '+family,qty:1,grams,specialty:family==='Especialidad'};
+}
+function boxSelect(label,id,options,change='updateBoxQuote()'){
+  return `<div><label for="${id}">${esc(label)}</label><select id="${id}" onchange="${change}">${options.map(([value,title])=>`<option value="${esc(value)}">${esc(title)}</option>`).join('')}</select></div>`;
+}
+function boxSupplySelector(line){
+  const items=(DB.inv_items||[]).filter(i=>i.role==='other');
+  const saved=getSetting('boxNavidadInsumos')?.[line.name];
+  const matches=items.filter(i=>line.match.test(i.name.trim()));
+  const linked=items.find(i=>i.id===saved)?.id||(matches.length===1?matches[0].id:'');
+  const options=[['','Vincular insumo'],...items.map(i=>[i.id,i.name+' · '+itemStock(i.id)+' '+(i.unit||'unidades')])];
+  const id='box-supply-'+line.name;
+  return boxSelect(line.name,id,options).replace('value="'+esc(linked)+'"', 'value="'+esc(linked)+'" selected');
+}
+function boxPanelHTML(){
+  const baseCost=BOX_INCLUDED.reduce((total,line)=>total+cents(line.cost),0);
+  return `<div id="sf-box-block" class="card" hidden style="margin:14px 0">
+    <h3>🎁 Armar box navideño</h3>
+    <div class="form-grid">
+      ${boxSelect('Bolsas de café por box','box-count',Array.from({length:8},(_,i)=>[i+1,String(i+1)]),'renderBoxCoffeeRows()')}
+      ${boxSelect('Taza','box-taza',[[0,'Sin taza'],[1,'1 taza']],'updateBoxComposition()')}
+      ${boxSelect('Prensa','box-prensa',[[0,'Sin prensa'],[1,'1 prensa']],'updateBoxComposition()')}
+    </div>
+    <p><b>Incluido por box · ${money(baseCost/100)}</b><br>
+      ${BOX_INCLUDED.map(line=>line.name+' '+money(line.cost)).join(' · ')}
+    </p>
+    <div id="box-lines"></div>
+    <details class="cv-archive"><summary>Vincular accesorios y empaque de inventario</summary>
+      <div class="form-grid" style="padding:12px">${[...BOX_INCLUDED,...BOX_ACCESSORIES].map(boxSupplySelector).join('')}</div>
+    </details>
+    <p id="box-price-help" class="hint"></p>
+    <div id="box-quote" role="status" aria-live="polite"></div>
+  </div>`;
+}
+function renderBoxCoffeeRows(){
+  const rows=qs('box-lines'), count=boxCoffeeCount();
+  while(rows.children.length>count) rows.lastElementChild.remove();
+  for(let i=rows.children.length;i<count;i++){
+    const key='box-line-'+i;
+    rows.insertAdjacentHTML('beforeend',`<div class="card" style="margin:8px 0">
+      <h3>Café ${i+1}</h3><div class="form-grid">
+      ${boxSelect('Tipo de café',key+'-family',[['Gourmet','Gourmet'],['Especialidad','Especialidad']],`renderBoxCoffee(${i})`)}
+      ${boxSelect('Presentación',key+'-grams',[[250,'250 g'],[500,'500 g']],`renderBoxCoffee(${i})`)}
+      ${boxSelect('Molienda',key+'-grind',[['','Elige molienda'],['grano','En grano'],['molido','Molido']],`renderBoxCoffee(${i})`)}
+      <div id="${key}-coffee"></div></div></div>`);
+  }
+  updateBoxComposition();
+}
+function boxSuggestedPrice(){
+  const signature=items=>items.filter(x=>x.qty>0)
+    .flatMap(x=>Array(x.qty).fill(x.name)).sort().join('|');
+  const selected=Array.from({length:boxCoffeeCount()},(_,i)=>boxCoffeeLine(i));
+  selected.push(...BOX_ACCESSORIES.map(x=>({...x,qty:Number(val('box-'+x.name.toLowerCase()))})),...BOX_INCLUDED);
+  const key=signature(selected);
+  const prices=new Set(BOX_RECIPES.filter(r=>r.items.every(x=>x.qty!==null)&&signature(r.items)===key).map(r=>r.price));
+  return prices.size===1?[...prices][0]:null;
+}
+function updateBoxComposition(){
+  if(!boxMode()) return;
+  const field=qs('sf-price'), suggested=boxSuggestedPrice();
+  if(field.value===''||field.value===field.dataset.boxSuggested){
+    field.value=suggested??'';
+    field.dataset.boxSuggested=field.value;
+  }
+  qs('box-price-help').textContent=suggested
+    ? 'Precio de referencia del Excel: '+money(suggested)+' por box. Puedes ajustarlo al precio acordado.'
+    : 'Ingresa el precio acordado por box. El Excel no fija un precio único para esta combinación.';
+  updateBoxQuote();
+}
+function boxBases(line,grind){
+  const isSpecialty=name=>/especialidad|specialty|microlote/i.test(name||'');
+  const matches=name=>line.specialty?isSpecialty(name):/gourmet/i.test(name||'')&&!isSpecialty(name);
+  const linked=new Set(DB.products.filter(p=>p.grindType===grind&&matches(p.name)).map(p=>p.baseProductId));
+  return DB.baseProducts.filter(b=>b.grindType===grind && Number(b.weightGrams)===line.grams &&
+    (matches(b.name)||(!isSpecialty(b.name)&&linked.has(b.id))));
+}
+function renderBoxCoffee(index){
+  const line=boxCoffeeLine(index), key='box-line-'+index, grind=val(key+'-grind');
+  const target=qs(key+'-coffee');
+  target.innerHTML='';
+  if(grind){
+    const bases=boxBases(line,grind);
+    const lots=DB.lotes.filter(l=>loteIsOperational(l)&&[grind,'ambos'].includes(l.type)&&l.costPerKgRoasted>0);
+    target.innerHTML=boxSelect('Bolsa base',key+'-base',[
+      ['',bases.length?'Elige bolsa base':'Falta bolsa base para esta línea o molienda'],
+      ...bases.map(b=>[b.id,b.name])
+    ])+boxSelect('Lote de café',key+'-lot',[['','Confirma el lote de esta bolsa'],...lots.map(l=>[l.id,(l.active?'★ ':'')+l.name+' · '+money(l.costPerKgRoasted)+'/kg'])]);
+    if(bases.length===1) qs(key+'-base').value=bases[0].id;
+    const active=lots.filter(l=>l.active);
+    if(active.length===1) qs(key+'-lot').value=active[0].id;
+  }
+  updateBoxComposition();
+}
+function boxDraft(){
+  const count=boxCoffeeCount();
+  if(!count) throw Error('Selecciona entre 1 y 8 cafés por box.');
+  const qty=Number(val('sf-qty')), price=Number(val('sf-price'));
+  const date=val('sf-date'), deliveryCost=Number(val('sf-delcost')), deliveryCharged=Number(val('sf-delcharged'));
+  const {year,month,day}=boxToday();
+  if(!boxSeasonOpen()||!boxInSeason(date)||date>year+'-'+month+'-'+day) throw Error('El box está disponible para fechas registradas del 1 al 31 de diciembre de 2026, hasta hoy.');
+  if(!Number.isSafeInteger(qty)||qty<1||qty>100) throw Error('Ingresa entre 1 y 100 boxes con el mismo contenido.');
+  if(!Number.isFinite(deliveryCost)||deliveryCost<0||!Number.isFinite(deliveryCharged)||deliveryCharged<0) throw Error('Revisa los montos de envío.');
+  const coffee=[], supplies=new Map(), lines=[], links={};
+  for(let index=0;index<count;index++){
+    const line=boxCoffeeLine(index), key='box-line-'+index, n=qty;
+    const grind=val(key+'-grind'), baseId=val(key+'-base'), loteId=val(key+'-lot');
+    const base=boxBases(line,grind).find(b=>b.id===baseId);
+    const lot=DB.lotes.find(l=>l.id===loteId&&loteIsOperational(l)&&[grind,'ambos'].includes(l.type)&&l.costPerKgRoasted>0);
+    if(!base||!lot) throw Error('Completa molienda, bolsa base y lote de '+line.name+'.');
+    coffee.push({grind,size:line.grams,n,loteId,base});
+    lines.push({boxLabel:line.name,boxQty:n,grindType:grind,loteId,loteName:lot.name,baseId,weightGrams:line.grams,
+      unitCost:0});
+  }
+  for(const line of [...BOX_INCLUDED,...BOX_ACCESSORIES]){
+    const n=(line.qty??Number(val('box-'+line.name.toLowerCase())))*qty;
+    if(!n) continue;
+    const item=invItemById(val('box-supply-'+line.name));
+    if(!item||item.role!=='other') throw Error('Vincula '+line.name.toLowerCase()+' a un insumo en Inventario → Insumos.');
+    const cost=line.cost??itemUnitCost(item.id);
+    if(!Number.isFinite(cost)||cost<=0) throw Error('Registra una compra con costo para '+item.name+'.');
+    const prior=supplies.get(item.id);
+    if(prior&&prior.name!==line.name) throw Error('Selecciona un insumo distinto para '+line.name+'.');
+    supplies.set(item.id,{name:line.name,n:(prior?.n||0)+n});
+    lines.push({boxLabel:line.name+' · '+item.name,boxQty:n,boxItemId:item.id,unitCost:cents(cost*n)/100});
+    links[line.name]=item.id;
+  }
+  return {qty,price,date,deliveryCost,deliveryCharged,coffee,supplies,lines,links};
+}
+
+function planBox(draft,id){
+  const saleInfo={id,date:draft.date};
+  const legacy=new Map();
+  for(const {base,loteId,n} of draft.coffee){
+    if(!poolOpening(loteId)){
+      const {grindType,weightGrams}=base;
+      const traced=bagStockMap().some(b=>b.loteId===loteId&&b.grind===grindType&&b.size===weightGrams);
+      if(!traced&&getActiveLote(grindType)?.id!==loteId){
+        throw Error('Ese lote no tiene bolsas trazadas para '+base.name+'. Elige el lote activo o registra sus existencias.');
+      }
+      legacy.set(base.id,(legacy.get(base.id)||0)+n);
+    }
+  }
+  for(const [baseId,n] of legacy){
+    const base=baseProductById(baseId);
+    if(base.stock<n) throw Error('No alcanzan las bolsas base de '+base.name+'.');
+  }
+  const events=planCoffeeSale(draft.coffee,'box',draft.qty,0,saleInfo,draft.supplies);
+  // Los eventos de café siguen el orden de preparación. Distribuir las bolsas frescas
+  // por lote, gramaje y molienda para usar el costo de sus insumos reales.
+  const fresh=new Map(), preparedReady=new Map();
+  for(const ev of events){
+    if(ev.kind!=='kg_sale') continue;
+    const key=[ev.loteId,ev.grind,ev.size].join('|');
+    fresh.set(key,(fresh.get(key)||0)+Math.round(-ev.qty*1000/ev.size));
+  }
+  for(const line of draft.lines.filter(l=>l.baseId)){
+    const base=baseProductById(line.baseId), lot=DB.lotes.find(l=>l.id===line.loteId);
+    const key=[line.loteId,line.grindType,line.weightGrams].join('|');
+    const ready=poolOpening(line.loteId)?Math.min(line.boxQty,Math.max(0,inventoryReady(line.loteId,line.grindType,line.weightGrams)-(preparedReady.get(key)||0))):line.boxQty;
+    preparedReady.set(key,(preparedReady.get(key)||0)+ready);
+    const freshQty=poolOpening(line.loteId)?line.boxQty-ready:0;
+    if(freshQty>(fresh.get(key)||0)) throw Error('Revisa la preparación de '+line.boxLabel+'.');
+    if(freshQty) fresh.set(key,fresh.get(key)-freshQty);
+    const packCost=Number(base.packagingCost);
+    if(ready&&(!Number.isFinite(packCost)||packCost<=0)) throw Error('Completa el costo de empaque en la bolsa base '+base.name+'.');
+    const coffeeCost=lot.costPerKgRoasted*line.weightGrams/1000;
+    line.unitCost=cents(coffeeCost*line.boxQty+(ready?packCost*ready:0)+(freshQty?bagPackCost(line.weightGrams)*freshQty:0))/100;
+  }
+  return {events,legacy};
+}
+function boxAmounts(draft){
+  const total=cents(draft.price)*draft.qty;
+  const cost=saleCostCents({combo:draft.lines});
+  const charged=cents(draft.deliveryCharged), shipping=cents(draft.deliveryCost);
+  return {total,cost,gross:total-cost,net:total-cost+charged-shipping,charged,shipping};
+}
+function updateBoxQuote(){
+  if(!boxMode()) return;
+  const out=qs('box-quote');
+  if(!out) return;
+  try{
+    const draft=boxDraft();
+    planBox(draft,'');
+    const a=boxAmounts(draft);
+    if(!(a.total>0)){
+      out.innerHTML='<p>Costo total '+money(a.cost/100)+' · Precio por box para cubrir costo y envío '+money(Math.max(0,Math.ceil((a.cost+a.shipping-a.charged)/draft.qty))/100)+'</p>';
+      return;
+    }
+    out.innerHTML=`<div class="acc-fields">
+      <div><label>Costo total del pedido</label><b>${money(a.cost/100)}</b></div>
+      <div><label>Margen bruto de boxes</label><b>${money(a.gross/100)} · ${(a.gross/a.total*100).toFixed(1)}%</b></div>
+      <div><label>Total al cliente con envío</label><b>${money((a.total+a.charged)/100)}</b></div>
+      <div><label>Ganancia después del envío</label><b>${money(a.net/100)}</b></div>
+      </div><p class="hint">${draft.lines.map(l=>esc(l.boxLabel)+' × '+l.boxQty+' ('+money(l.unitCost)+')').join(' · ')}</p>`;
+  }catch(error){
+    out.innerHTML=`<p class="hint" style="margin:0" >${esc(error.message)}</p>`;
+  }
+}
+async function addBoxSale(){
+  if(isConnected()&&remoteVersion<3.2){alert('Espera a que cargue Sheets y confirma Apps Script v3.2 antes de registrar el box.');return;}
+  let draft,plan;
+  const id=uid();
+  try{
+    draft=boxDraft();
+    if(!validSaleAmounts(draft.price,draft.deliveryCost,draft.deliveryCharged)||!Number.isSafeInteger(cents(draft.price)*draft.qty)) throw Error('Ingresa un precio positivo por box y revisa los montos de envío.');
+    plan=planBox(draft,id);
+  }
+  catch(error){alert(error.message);return;}
+  const amounts=boxAmounts(draft);
+  const sale={
+    id,createdAt:Date.now(),date:draft.date,productId:'',productName:'Box navideño personalizado',
+    qty:draft.qty,unitPrice:cents(draft.price)/100,total:amounts.total/100,unitCostUsed:amounts.cost/draft.qty/100,
+    loteIdUsed:draft.coffee[0].loteId,channel:val('sf-channel')||'Otro',customer:val('sf-customer').trim(),
+    phone:val('sf-phone').trim(),paymentStatus:val('sf-payment')||'Pendiente',
+    deliveryStatus:val('sf-delivery')||'Pendiente',zone:val('sf-zone').trim(),
+    deliveryCost:amounts.shipping/100,deliveryCharged:amounts.charged/100,profit:amounts.net/100,combo:draft.lines
+  };
+  const ops=[['addSale',sale],['upsertItems',{collection:'inv_events',items:plan.events}]];
+  for(const [baseId,n] of plan.legacy){
+    const base=baseProductById(baseId);
+    base.stock-=n;
+    const movement={id:uid(),date:sale.date,productId:baseId,productName:base.name,type:'salida',qty:n,reason:sale.productName+' · '+id};
+    DB.movements.push(movement);
+    ops.push(['updateBaseProduct',base],['addMovement',movement]);
+  }
+  DB.sales.push(sale);
+  DB.inv_events.push(...plan.events);
+  const priorLinks=getSetting('boxNavidadInsumos')||{};
+  const links={...priorLinks,...draft.links};
+  if(JSON.stringify(priorLinks)!==JSON.stringify(links)){
+    DB.settings.boxNavidadInsumos=links;
+    ops.push(['setSetting',{key:'boxNavidadInsumos',value:links}]);
+  }
+  saveDB(false);
+  await Promise.all(ops.map(([action,payload])=>syncRemote(action,payload)));
+  renderVentas();
+  showSyncBanner(isConnected()?'Box registrado. Revisa el estado de guardado en Sheets.':'Box registrado en este navegador.',false);
+}
+function boxHistoryHTML(s){
+  return `<ul style="padding-left:20px">${s.combo.filter(c=>c.boxLabel).map(c=>`<li>${c.boxQty} × ${esc(c.boxLabel)}${c.grindType?' · '+(c.grindType==='grano'?'Grano':'Molido')+' · '+esc(c.loteName):''} · ${money(c.unitCost)}</li>`).join('')}</ul>`;
 }
 
 /* ============ INICIALIZACIÓN Y AUTO-SINCRONIZACIÓN EN VIVO (BLINDADA CONTRA INTERRUPCIONES) ============ */

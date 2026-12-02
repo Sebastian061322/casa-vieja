@@ -3859,8 +3859,8 @@ function boxPanelHTML(){
     <h3>🎁 Armar box navideño</h3>
     <div class="form-grid">
       ${boxSelect('Bolsas de café por box','box-count',Array.from({length:8},(_,i)=>[i+1,String(i+1)]),'renderBoxCoffeeRows()')}
-      ${boxSelect('Taza','box-taza',[[0,'Sin taza'],[1,'1 taza']],'updateBoxComposition()')}
-      ${boxSelect('Prensa','box-prensa',[[0,'Sin prensa'],[1,'1 prensa']],'updateBoxComposition()')}
+      <div><label for="box-taza">Tazas por box</label><input id="box-taza" type="number" inputmode="numeric" min="0" step="1" value="0" required oninput="updateBoxComposition()"></div>
+      <div><label for="box-prensa">Prensas por box</label><input id="box-prensa" type="number" inputmode="numeric" min="0" step="1" value="0" required oninput="updateBoxComposition()"></div>
     </div>
     <p><b>Incluido por box · ${money(baseCost/100)}</b><br>
       ${BOX_INCLUDED.map(line=>line.name+' '+money(line.cost)).join(' · ')}
@@ -3887,11 +3887,23 @@ function renderBoxCoffeeRows(){
   }
   updateBoxComposition();
 }
+function boxAccessoryQuantity(line){
+  const raw=val('box-'+line.name.toLowerCase()).trim();
+  const quantity=Number(raw);
+  return /^\d+$/.test(raw)&&Number.isSafeInteger(quantity)?quantity:null;
+}
 function boxSuggestedPrice(){
-  const signature=items=>items.filter(x=>x.qty>0)
-    .flatMap(x=>Array(x.qty).fill(x.name)).sort().join('|');
+  const signature=items=>{
+    const quantities=new Map();
+    for(const item of items){
+      if(item.qty>0) quantities.set(item.name,(quantities.get(item.name)||0)+item.qty);
+    }
+    return JSON.stringify([...quantities.entries()].sort(([a],[b])=>a.localeCompare(b)));
+  };
   const selected=Array.from({length:boxCoffeeCount()},(_,i)=>boxCoffeeLine(i));
-  selected.push(...BOX_ACCESSORIES.map(x=>({...x,qty:Number(val('box-'+x.name.toLowerCase()))})),...BOX_INCLUDED);
+  const accessories=BOX_ACCESSORIES.map(line=>({...line,qty:boxAccessoryQuantity(line)}));
+  if(accessories.some(line=>line.qty===null)) return null;
+  selected.push(...accessories,...BOX_INCLUDED);
   const key=signature(selected);
   const prices=new Set(BOX_RECIPES.filter(r=>r.items.every(x=>x.qty!==null)&&signature(r.items)===key).map(r=>r.price));
   return prices.size===1?[...prices][0]:null;
@@ -3953,7 +3965,10 @@ function boxDraft(){
       unitCost:0});
   }
   for(const line of [...BOX_INCLUDED,...BOX_ACCESSORIES]){
-    const n=(line.qty??Number(val('box-'+line.name.toLowerCase())))*qty;
+    const perBox=line.qty??boxAccessoryQuantity(line);
+    if(perBox===null) throw Error('Ingresa un número entero de '+(line.name==='Taza'?'tazas':'prensas')+' por box. Usa 0 si no se incluye.');
+    const n=perBox*qty;
+    if(!Number.isSafeInteger(n)) throw Error('La cantidad de accesorios para el pedido es demasiado grande.');
     if(!n) continue;
     const item=invItemById(val('box-supply-'+line.name));
     if(!item||item.role!=='other') throw Error('Vincula '+line.name.toLowerCase()+' a un insumo en Inventario → Insumos.');
@@ -3962,7 +3977,9 @@ function boxDraft(){
     const prior=supplies.get(item.id);
     if(prior&&prior.name!==line.name) throw Error('Selecciona un insumo distinto para '+line.name+'.');
     supplies.set(item.id,{name:line.name,n:(prior?.n||0)+n});
-    lines.push({boxLabel:line.name+' · '+item.name,boxQty:n,boxItemId:item.id,unitCost:cents(cost*n)/100});
+    const subtotal=cents(cost*n);
+    if(!Number.isSafeInteger(subtotal)) throw Error('Revisa la cantidad y el costo de '+item.name+'.');
+    lines.push({boxLabel:line.name+' · '+item.name,boxQty:n,boxItemId:item.id,unitCost:subtotal/100});
     links[line.name]=item.id;
   }
   return {qty,price,date,deliveryCost,deliveryCharged,coffee,supplies,lines,links};

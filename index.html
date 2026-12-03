@@ -629,7 +629,7 @@ async function syncRemote(action, payload) {
 }
 
 function normalizeProduct(p) { return { id: String(p.id), name: String(p.name || ''), price: Number(p.price) || 0, cost: Number(p.cost) || 0, stock: Number(p.stock) || 0, minStock: Number(p.minStock) || 0, weightGrams: Number(p.weightGrams) || 0, packagingCost: Number(p.packagingCost) || 0, grindType: String(p.grindType || 'molido'), baseProductId: String(p.baseProductId || ''), unitsPerSale: Number(p.unitsPerSale) || 1 }; }
-function normalizeSale(s) { return { id: String(s.id), createdAt: Number(s.createdAt) || Date.now(), date: String(s.date || '').slice(0, 10), productId: String(s.productId || ''), productName: String(s.productName || ''), qty: Number(s.qty) || 0, unitPrice: Number(s.unitPrice) || 0, total: Number(s.total) || 0, unitCostUsed: Number(s.unitCostUsed) || 0, loteIdUsed: String(s.loteIdUsed || ''), channel: String(s.channel || ''), customer: String(s.customer || ''), phone: String(s.phone || ''), paymentStatus: String(s.paymentStatus || 'Pendiente'), deliveryStatus: String(s.deliveryStatus || 'Pendiente'), deliveryCost: Number(s.deliveryCost) || 0, deliveryCharged: Number(s.deliveryCharged) || 0, zone: String(s.zone || ''), profit: Number(s.profit) || 0, combo: Array.isArray(s.combo) ? s.combo.map(c => ({ grindType: String(c.grindType || ''), loteId: String(c.loteId || ''), loteName: String(c.loteName || ''), unitCost: Number(c.unitCost) || 0, baseId: String(c.baseId||''), weightGrams: Number(c.weightGrams)||0, ...(c.boxLabel?{boxLabel:String(c.boxLabel),boxQty:Number(c.boxQty)||0,boxItemId:String(c.boxItemId||'')}: {}) })) : [] }; }
+function normalizeSale(s) { return { id: String(s.id), createdAt: Number(s.createdAt) || Date.now(), date: String(s.date || '').slice(0, 10), productId: String(s.productId || ''), productName: String(s.productName || ''), qty: Number(s.qty) || 0, unitPrice: Number(s.unitPrice) || 0, total: Number(s.total) || 0, unitCostUsed: Number(s.unitCostUsed) || 0, loteIdUsed: String(s.loteIdUsed || ''), channel: String(s.channel || ''), metaCreativeId: String(s.metaCreativeId || ''), customer: String(s.customer || ''), phone: String(s.phone || ''), paymentStatus: String(s.paymentStatus || 'Pendiente'), deliveryStatus: String(s.deliveryStatus || 'Pendiente'), deliveryCost: Number(s.deliveryCost) || 0, deliveryCharged: Number(s.deliveryCharged) || 0, zone: String(s.zone || ''), profit: Number(s.profit) || 0, combo: Array.isArray(s.combo) ? s.combo.map(c => ({ grindType: String(c.grindType || ''), loteId: String(c.loteId || ''), loteName: String(c.loteName || ''), unitCost: Number(c.unitCost) || 0, baseId: String(c.baseId||''), weightGrams: Number(c.weightGrams)||0, ...(c.boxLabel?{boxLabel:String(c.boxLabel),boxQty:Number(c.boxQty)||0,boxItemId:String(c.boxItemId||'')}: {}) })) : [] }; }
 function normalizeAd(a) { return { id: String(a.id), date: String(a.date || '').slice(0, 10), platform: String(a.platform || ''), campaign: String(a.campaign || ''), amount: Number(a.amount) || 0, messages: Number(a.messages) || 0 }; }
 function normalizeExpense(x) { return { id: String(x.id), date: String(x.date || '').slice(0, 10), category: String(x.category || ''), description: String(x.description || ''), amount: Number(x.amount) || 0, provider: String(x.provider || '') }; }
 function normalizeLote(l) {
@@ -652,9 +652,11 @@ async function refreshFromRemote() {
     if (!data || data.error) { console.error('Error de Sheets:', data && data.error); return false; }
     const source = data.db || data;
     remoteVersion = Number(data.version) || 2;
+    remoteMetaAttribution = data.metaAttribution === true;
     DB = {
       products: (source.products || []).map(normalizeProduct),
       sales: (source.sales || []).map(normalizeSale),
+      meta_creatives: Array.isArray(source.meta_creatives)?source.meta_creatives:(DB.meta_creatives||null),
       movements: source.movements || [],
       ads: (source.ads || []).map(normalizeAd),
       expenses: (source.expenses || []).map(normalizeExpense),
@@ -678,6 +680,7 @@ async function connectSheets() {
   const url = val('cfg-url').trim();
   const token = val('cfg-token').trim();
   if (!url || !token) { alert('Completa la URL y el token.'); return; }
+  remoteMetaAttribution=false;
   saveConnConfig({ url, token });
   qs('cfg-conn-status').textContent = 'Probando conexión…';
   try {
@@ -698,6 +701,7 @@ async function connectSheets() {
 
 function disconnectSheets() {
   if (!confirm('¿Volver a modo local? Dejarás de sincronizar con Google Sheets.')) return;
+  remoteMetaAttribution=false;
   saveConnConfig({ url: '', token: '' });
   updateConnBadge();
   renderConfig();
@@ -1172,10 +1176,11 @@ function onSaleProductChange(){
 }
 
 function renderVentas(){
-  const salesList = DB.sales || [];
+  if(salesTab==='anuncios'){renderMetaCatalog();return;}
   const { molido: loteMolido, grano: loteGrano } = getActiveLotes();
 
   const html = `
+    ${salesTabsHTML()}
     <div class="section-title">Registrar nueva venta</div>
     <div class="card">
       <div style="background:rgba(212,160,23,0.12); border-left:4px solid var(--accent-gold); padding:10px 14px; margin-bottom:15px; border-radius:4px; font-size:0.85rem; display:flex; flex-direction:column; gap:6px;">
@@ -1193,7 +1198,9 @@ function renderVentas(){
         <div id="sf-product-field"><label>Producto</label><select id="sf-product" onchange="onSaleProductChange()">${productOptionsHTML()}${boxSeasonOpen()?'<optgroup label="Temporada de diciembre"><option value="'+BOX_PRODUCT+'">🎁 Box navideño</option></optgroup>':''}</select></div>
         <div id="sf-qty-field"><label id="sf-qty-label">Cantidad</label><input type="number" id="sf-qty" min="1" value="1" oninput="updateBoxQuote()"></div>
         <div><label id="sf-price-label">Precio unitario (S/)</label><input type="number" id="sf-price" step="0.01" value="0" oninput="updateComboPreview(); updateBoxQuote()"></div>
-        <div><label>Canal</label><select id="sf-channel">${CHANNELS.map(c=>`<option>${c}</option>`).join('')}</select></div>
+        <div><label for="sf-channel">Canal</label><select id="sf-channel" onchange="toggleOriginField('sf')">${channelsHTML(CHANNELS[0])}</select>
+          ${originFieldHTML('sf',CHANNELS[0])}
+        </div>
         <div><label>Cliente (opcional)</label><input type="text" id="sf-customer" placeholder="Nombre"></div>
         <div><label>Teléfono (opcional)</label><input type="text" id="sf-phone" placeholder="Ej: 987654321"></div>
         <div><label>Estado de pago</label><select id="sf-payment">${PAYMENT_STATUSES.map(s=>`<option>${s}</option>`).join('')}</select></div>
@@ -1221,11 +1228,18 @@ function renderVentas(){
     </div>
 
     <div class="section-title">Historial de ventas</div>
-    ${renderHistorySection({
+    <div id="ventas-history">${originHistoryFilterHTML()}${salesHistoryHTML()}</div>
+  `;
+  qs('view-ventas').innerHTML = html;
+  onSaleProductChange();
+}
+
+function salesHistoryHTML(){
+  return renderHistorySection({
       id: 'ventas-hist',
-      items: salesList,
+      items: (DB.sales||[]).filter(s=>!originFilter||saleOriginId(s)===originFilter),
       dateField: 'date',
-      emptyText: 'Aún no registras ventas este mes.',
+      emptyText: originFilter?'Sin ventas para este anuncio en el mes actual.':'Aún no registras ventas este mes.',
       renderSummary: (s) => `
         <span class="acc-summary">
           <span class="acc-main">${esc(s.customer||'Sin cliente')}</span>
@@ -1241,6 +1255,7 @@ function renderVentas(){
           <div class="acc-field"><label>Producto</label><div>${esc(s.productName||'—')}${s.combo?.some(c=>c.boxLabel) ? boxHistoryHTML(s) : Array.isArray(s.combo) && s.combo.length>0 ? `<br><span style="font-size:0.72rem; opacity:0.85;">🔀 ${s.combo.map(c=>`${c.grindType==='grano'?'Grano':'Molido'} (${esc(c.loteName||'sin lote')})`).join(' + ')}</span>` : ''}</div></div>
           <div class="acc-field"><label>Cantidad</label><div>${s.qty || 0}</div></div>
           <div class="acc-field"><label>Canal</label><div>${esc(s.channel || '—')}</div></div>
+          <div class="acc-field"><label>Anuncio de origen</label><div>${esc(saleOriginLabel(s))}</div></div>
           <div class="acc-field"><label>Entrega</label><div>${pill(s.deliveryStatus)}</div></div>
           <div class="acc-field"><label>Ganancia</label><div style="color:${(s.profit||0)>=0?COLORS.green:COLORS.red}; font-weight:600">${money(s.profit||0)}</div></div>
         </div>
@@ -1250,10 +1265,7 @@ function renderVentas(){
           <button class="btn small danger" onclick="deleteSale('${s.id}')">Eliminar</button>
         </div>`;
       }
-    })}
-  `;
-  qs('view-ventas').innerHTML = html;
-  onSaleProductChange();
+    });
 }
 
 /* ============ VENTA COMBINADA (MEZCLA GRANO/MOLIDO Y LOTES) ============ */
@@ -1469,9 +1481,11 @@ function pill(status){
 
 async function addSale(){
   if(rapidFire('addSale')) return;
+  let origin;
+  try{origin=originForSave('sf');}catch(error){alert(error.message);return;}
   const isCombo = qs('sf-combo-toggle') && qs('sf-combo-toggle').checked;
-  if(isCombo) return addComboSale();
-  if(boxMode()) return addBoxSale();
+  if(isCombo) return addComboSale(origin);
+  if(boxMode()) return addBoxSale(origin);
 
   const productId = val('sf-product');
   const product = productById(productId);
@@ -1502,7 +1516,7 @@ async function addSale(){
     qty, unitPrice: price, total,
     unitCostUsed: unitCost,
     loteIdUsed: activeLote ? activeLote.id : null,
-    channel: val('sf-channel') || 'Otro',
+    ...origin,channel:origin.channel||'Otro',
     customer: String(val('sf-customer') || '').trim(),
     phone: String(val('sf-phone') || '').trim(),
     paymentStatus: val('sf-payment') || 'Pendiente',
@@ -1538,7 +1552,7 @@ async function addSale(){
   await syncRemote('addMovement', mv);
 }
 
-async function addComboSale(){
+async function addComboSale(origin){
   if(!Number.isInteger(Number(val('sf-combo-count')))||Number(val('sf-combo-count'))<1||Number(val('sf-combo-count'))>8){alert('El pedido debe tener entre 1 y 8 bolsas completas.');return;}
   const entries = getComboEntries();
   if(entries.length===0){ alert('Agrega al menos una bolsa a la combinación.'); return; }
@@ -1575,7 +1589,7 @@ async function addComboSale(){
     qty: 1, unitPrice: price, total: price,
     unitCostUsed: Math.round((totalCost/entries.length)*100)/100,
     loteIdUsed: entries[0] ? entries[0].loteId : null,
-    channel: val('sf-channel') || 'Otro',
+    ...origin,channel:origin.channel||'Otro',
     customer: String(val('sf-customer') || '').trim(),
     phone: String(val('sf-phone') || '').trim(),
     paymentStatus: val('sf-payment') || 'Pendiente',
@@ -1753,6 +1767,14 @@ function editSale(id) {
       <div class="card" style="width:90%; max-width:500px; max-height:90vh; overflow-y:auto; background:var(--surface);">
         <h3>Editar Venta: ${esc(sale.productName || 'Producto')}</h3><p class="hint">Al guardar se verifica la ganancia con los costos históricos de todas las bolsas. No cambia el inventario.</p>
         ${saleAuditHTML(sale)}
+        <div class="card" style="margin-bottom:12px">
+          <div class="form-grid">
+            <div><label for="es-channel">Canal</label><select id="es-channel" onchange="toggleOriginField('es')">${channelsHTML(sale.channel||'')}</select></div>
+            ${originFieldHTML('es',sale.channel,saleOriginId(sale))}
+          </div>
+          <button type="button" class="btn small secondary" onclick="this.disabled=true; saveSaleOrigin('${sale.id}').finally(()=>this.disabled=false)">Guardar atribución</button>
+          <span id="es-origin-saved" role="status" class="hint"></span>
+        </div>
         ${sale.combo?.some(c=>c.boxLabel) ? boxHistoryHTML(sale) : Array.isArray(sale.combo) && sale.combo.length>0 ? `
         <div style="background:rgba(92,127,143,0.12); border-left:4px solid var(--accent-blue,#5C7F8F); padding:8px 12px; margin-bottom:12px; border-radius:4px; font-size:0.85rem;">
           🔀 <b>Venta combinada</b> — ${sale.combo.map(c=>`${c.grindType==='grano'?'Grano':'Molido'} (${esc(c.loteName||'sin lote')}, costo ${money(c.unitCost)})`).join(' + ')}
@@ -1796,10 +1818,32 @@ function editSale(id) {
   document.body.insertAdjacentHTML('beforeend', modalHtml);
 }
 
+async function saveSaleOrigin(id){
+  const sale=DB.sales.find(s=>s.id===id);
+  if(!sale) return;
+  let origin;
+  try{origin=originForSave('es',sale);}catch(error){alert(error.message);return;}
+  Object.assign(sale,origin);
+  saveDB(false);
+  await syncRemote('updateSaleOrigin',{id,...origin});
+  refreshSalesHistory();
+  const status=qs('es-origin-saved');
+  if(status) status.textContent=isConnected()?'Guardado en este equipo · revisa la cola de Sheets.':'Atribución guardada.';
+}
+
 async function saveSaleEdit(id) {
   const sale = DB.sales.find(s => s.id === id);
   if (!sale) return;
 
+  const changedOrigin=val('es-channel')!==(sale.channel||'')||val('es-origin')!==saleOriginId(sale);
+  const detailsChanged=[['es-customer',sale.customer],['es-phone',sale.phone],['es-zone',sale.zone]]
+    .some(([key,value])=>val(key).trim()!==String(value||'').trim())||
+    [['es-total',sale.total],['es-delcost',sale.deliveryCost],['es-delcharged',sale.deliveryCharged]]
+      .some(([key,value])=>Number(val(key))!==Number(value||0));
+  if(changedOrigin&&!detailsChanged){await saveSaleOrigin(id);return;}
+  if(changedOrigin){
+    try{originForSave('es',sale);}catch(error){alert(error.message);return;}
+  }
   const amounts=[val('es-total'),val('es-delcost'),val('es-delcharged')].map(Number);
   if(!validSaleAmounts(...amounts) || saleCostCents(sale)===null){alert('Revisa importes y costos históricos antes de guardar.');return;}
   sale.customer = String(val('es-customer') || '').trim();
@@ -1818,6 +1862,7 @@ async function saveSaleEdit(id) {
   window.scrollTo(0, y);
   flashSaved('es-saved-flag');
   await syncRemote('updateSale', sale);
+  if(changedOrigin) await saveSaleOrigin(id);
 }
 
 /* ============ STOCK ============ */
@@ -4117,7 +4162,7 @@ function updateBoxQuote(){
     out.innerHTML=`<p class="hint" style="margin:0" >${esc(error.message)}</p>`;
   }
 }
-async function addBoxSale(){
+async function addBoxSale(origin){
   if(isConnected()&&remoteVersion<3.2){alert('Espera a que cargue Sheets y confirma Apps Script v3.2 antes de registrar el box.');return;}
   let draft,plan;
   const id=uid();
@@ -4131,7 +4176,7 @@ async function addBoxSale(){
   const sale={
     id,createdAt:Date.now(),date:draft.date,productId:'',productName:'Box navideño personalizado',
     qty:draft.qty,unitPrice:cents(draft.price)/100,total:amounts.total/100,unitCostUsed:amounts.cost/draft.qty/100,
-    loteIdUsed:draft.coffee[0].loteId,channel:val('sf-channel')||'Otro',customer:val('sf-customer').trim(),
+    loteIdUsed:draft.coffee[0].loteId,...origin,channel:origin.channel||'Otro',customer:val('sf-customer').trim(),
     phone:val('sf-phone').trim(),paymentStatus:val('sf-payment')||'Pendiente',
     deliveryStatus:val('sf-delivery')||'Pendiente',zone:val('sf-zone').trim(),
     deliveryCost:amounts.shipping/100,deliveryCharged:amounts.charged/100,profit:amounts.net/100,combo:draft.lines
@@ -4159,6 +4204,168 @@ async function addBoxSale(){
 }
 function boxHistoryHTML(s){
   return `<ul style="padding-left:20px">${s.combo.filter(c=>c.boxLabel).map(c=>`<li>${c.boxQty} × ${esc(c.boxLabel)}${c.grindType?' · '+(c.grindType==='grano'?'Grano':'Molido')+' · '+esc(c.loteName):''} · ${money(c.unitCost)}</li>`).join('')}</ul>`;
+}
+
+const META_CHANNEL = 'Meta Ads (Facebook/Instagram)';
+const META_UNKNOWN = 'meta-no-identificado';
+const META_INITIAL = [
+  ['meta-tripack-casa-vieja','Tripack Casa Vieja'],
+  ['meta-cafe-de-mendoza','Café de Mendoza'],
+  ['meta-cafe-entre-granos','Café entre granos'],
+  ['meta-cafe-amazonico','Café Amazónico'],
+  ['meta-carrusel-presentacion','Carrusel Presentación Casa Vieja']
+].map(([id,name])=>({id,name,metaId:'',active:true}));
+
+function metaNameKey(name){
+  return String(name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLowerCase();
+}
+function metaCatalogWithDefaults(stored){
+  const catalog=Array.isArray(stored)?stored.slice():[];
+  for(const creative of META_INITIAL){
+    if(!catalog.some(item=>item.id===creative.id||metaNameKey(item.name)===metaNameKey(creative.name))){
+      catalog.push({...creative});
+    }
+  }
+  return catalog;
+}
+function validatedMetaCreative(input,catalog){
+  const id=String(input.id||''), name=String(input.name||'').trim().replace(/\s+/g,' ');
+  const metaId=String(input.metaId||'').trim();
+  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(id)||id===META_UNKNOWN||!name||name.length>120) throw Error('Ingresa un nombre de creativo de hasta 120 caracteres.');
+  if(metaId&&!/^\d{1,32}$/.test(metaId)) throw Error('El ID oficial de Meta debe contener solo dígitos.');
+  if(catalog.some(c=>c.id!==id&&metaNameKey(c.name)===metaNameKey(name))) throw Error('Ya existe un creativo con ese nombre.');
+  if(metaId&&catalog.some(c=>c.id!==id&&c.metaId===metaId)) throw Error('Ya existe un creativo con ese ID de Meta.');
+  return {id,name,metaId,active:input.active===true};
+}
+let salesTab='registro';
+let originFilter='';
+let remoteMetaAttribution=false;
+
+function metaCatalog(){
+  // Al recibir el catálogo del servidor, ese catálogo es la fuente de verdad.
+  return Array.isArray(DB.meta_creatives)?DB.meta_creatives:metaCatalogWithDefaults([]);
+}
+function saleOriginId(sale){
+  return sale.channel===META_CHANNEL?(sale.metaCreativeId||META_UNKNOWN):'';
+}
+function saleOriginLabel(sale){
+  const id=saleOriginId(sale);
+  if(!id) return '—';
+  if(id===META_UNKNOWN) return 'Anuncio no identificado';
+  const creative=metaCatalog().find(item=>item.id===id);
+  return creative?creative.name+(creative.active?'':' (Inactivo)'):'Anuncio sin ficha ('+id+')';
+}
+function metaFeatureReady(){
+  return !isConnected()||remoteMetaAttribution;
+}
+function salesTabsHTML(){
+  return `<nav class="toolbar" aria-label="Secciones de Ventas">
+    <button type="button" class="btn small ${salesTab==='registro'?'':'secondary'}" onclick="showSalesTab('registro')">Registro e historial</button>
+    <button type="button" class="btn small ${salesTab==='anuncios'?'':'secondary'}" onclick="showSalesTab('anuncios')">Anuncios</button>
+  </nav>`;
+}
+function showSalesTab(tab){
+  salesTab=tab;
+  renderVentas();
+}
+function channelsHTML(selected){
+  const values=CHANNELS.includes(selected)?CHANNELS:[...CHANNELS,selected];
+  return values.map(c=>`<option value="${esc(c)}" ${c===selected?'selected':''}>${esc(c||'Sin canal registrado')}</option>`).join('');
+}
+function originFieldHTML(prefix,channel,selected=''){
+  const catalog=metaCatalog();
+  const options=catalog.filter(c=>c.active||c.id===selected)
+    .map(c=>[c.id,c.name+(c.active?'':' (Inactivo)')]);
+  if(selected&&selected!==META_UNKNOWN&&!catalog.some(c=>c.id===selected)) options.push([selected,'Anuncio sin ficha · conservar vínculo']);
+  return `<div id="${prefix}-origin-field" ${channel===META_CHANNEL?'':'hidden'}>
+    <label for="${prefix}-origin">Anuncio de origen</label>
+    <select id="${prefix}-origin">
+      <option value="">— Selecciona un anuncio —</option>
+      <option value="${META_UNKNOWN}" ${selected===META_UNKNOWN?'selected':''}>Anuncio no identificado</option>
+      ${options.map(([id,name])=>`<option value="${esc(id)}" ${id===selected?'selected':''}>${esc(name)}</option>`).join('')}
+    </select></div>`;
+}
+function toggleOriginField(prefix){
+  const meta=val(prefix+'-channel')===META_CHANNEL;
+  qs(prefix+'-origin-field').hidden=!meta;
+  if(!meta) qs(prefix+'-origin').value='';
+}
+function originForSave(prefix,existing){
+  const channel=val(prefix+'-channel')||(existing?.channel||'');
+  const metaCreativeId=channel===META_CHANNEL?val(prefix+'-origin'):'';
+  if(!metaFeatureReady()&&(existing||channel===META_CHANNEL)){
+    throw Error('Actualiza Apps Script a la versión con atribución de Meta y vuelve a cargar desde Sheets.');
+  }
+  if(channel===META_CHANNEL&&!metaCreativeId) throw Error('Selecciona el anuncio de origen o «Anuncio no identificado».');
+  if(metaCreativeId&&metaCreativeId!==META_UNKNOWN&&metaCreativeId!==saleOriginId(existing||{})&&
+      !metaCatalog().some(c=>c.id===metaCreativeId&&c.active)) throw Error('Selecciona un anuncio activo.');
+  return {channel,metaCreativeId};
+}
+function originHistoryFilterHTML(){
+  const sales=DB.sales||[];
+  const ids=new Set(sales.map(saleOriginId).filter(Boolean));
+  const catalog=metaCatalog();
+  const options=catalog.filter(c=>c.active||ids.has(c.id)).map(c=>[c.id,c.name+(c.active?'':' (Inactivo)')]);
+  for(const id of ids){
+    if(id!==META_UNKNOWN&&!catalog.some(c=>c.id===id)) options.push([id,'Anuncio sin ficha ('+id+')']);
+  }
+  if(originFilter&&originFilter!==META_UNKNOWN&&!options.some(([id])=>id===originFilter)) originFilter='';
+  return `<div style="max-width:340px;margin-bottom:14px"><label for="ventas-origin-filter">Anuncio de origen</label>
+    <select id="ventas-origin-filter" onchange="setOriginFilter(this.value)">
+      ${[['','Todas las ventas'],[META_UNKNOWN,'Anuncio no identificado'],...options].map(([id,name])=>`<option value="${esc(id)}" ${originFilter===id?'selected':''}>${esc(name)}</option>`).join('')}
+    </select></div>`;
+}
+function setOriginFilter(value){
+  originFilter=value;
+  refreshSalesHistory();
+}
+function refreshSalesHistory(){
+  const node=qs('ventas-history');
+  if(!node) return;
+  node.innerHTML=originHistoryFilterHTML()+salesHistoryHTML();
+  restoreOpenAccordions();
+}
+function renderMetaCatalog(){
+  const catalog=metaCatalog();
+  qs('view-ventas').innerHTML=salesTabsHTML()+`
+    <div class="section-title">Catálogo de anuncios</div>
+    <div class="toolbar"><button type="button" class="btn" onclick="editMetaCreative()">+ Agregar creativo</button></div>
+    ${!metaFeatureReady()?'<p class="hint">Actualiza Apps Script para administrar el catálogo desde esta conexión.</p>':''}
+    <div class="acc-list">${catalog.map((c,index)=>`<div class="acc-item static"><div class="acc-head">
+      <span class="acc-summary"><b>${esc(c.name)}</b><span class="pill ${c.active?'green':'gold'}">${c.active?'Activo':'Inactivo'}</span>
+      ${c.metaId?`<span class="acc-sub">ID Meta ${esc(c.metaId)}</span>`:''}</span>
+      <button type="button" class="btn small secondary" onclick="editMetaCreative(${index})">Editar</button>
+    </div></div>`).join('')}</div>`;
+}
+function editMetaCreative(index){
+  if(!metaFeatureReady()){alert('Actualiza Apps Script antes de editar el catálogo conectado.');return;}
+  const creative=metaCatalog()[index];
+  openInvModal(creative?'Editar creativo':'Agregar creativo',`
+    <input type="hidden" id="mc-id" value="${esc(creative?.id||'')}">
+    <div class="form-grid">
+      <div><label for="mc-name">Nombre</label><input id="mc-name" maxlength="120" value="${esc(creative?.name||'')}"></div>
+      <div><label for="mc-meta-id">ID oficial de Meta (opcional)</label><input id="mc-meta-id" inputmode="numeric" maxlength="32" value="${esc(creative?.metaId||'')}"></div>
+      <div><label for="mc-active">Estado</label><select id="mc-active"><option value="1">Activo</option><option value="0" ${creative?.active===false?'selected':''}>Inactivo</option></select></div>
+    </div>${invModalButtons('saveMetaCreative()','Guardar creativo')}`);
+}
+async function saveMetaCreative(){
+  if(!metaFeatureReady()) return;
+  if(isConnected()&&hasPendingSync()){alert('Espera a que se guarden los cambios anteriores en Sheets.');return;}
+  let creative;
+  try{
+    creative=validatedMetaCreative({id:val('mc-id')||uid(),name:val('mc-name'),metaId:val('mc-meta-id'),
+      active:val('mc-active')==='1'},metaCatalog());
+  }catch(error){alert(error.message);return;}
+  const catalog=metaCatalog();
+  const index=catalog.findIndex(c=>c.id===creative.id);
+  const next=catalog.slice();
+  if(index<0) next.push(creative);
+  else next[index]=creative;
+  DB.meta_creatives=next;
+  saveDB(false);
+  await syncRemote('saveMetaCreative',creative);
+  closeInvModal();
+  renderVentas();
 }
 
 /* ============ INICIALIZACIÓN Y AUTO-SINCRONIZACIÓN EN VIVO (BLINDADA CONTRA INTERRUPCIONES) ============ */

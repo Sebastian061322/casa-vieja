@@ -1842,11 +1842,20 @@ function editSale(id) {
   document.body.insertAdjacentHTML('beforeend', modalHtml);
 }
 
+async function verifySaleEditor(requiredVersion){
+  if(!isConnected()||(remoteVersion>=requiredVersion&&remoteMetaAttribution))return;
+  const info=await apiPost('ping',{});
+  if(!info?.ok)throw Error(info?.error||'No se pudo comprobar la conexión con Apps Script.');
+  if(Number(info.version)<requiredVersion)throw Error('La URL de Sheets usa Apps Script '+info.version+'. En Administrar implementaciones, publica una versión '+requiredVersion+' o posterior en la misma implementación.');
+  remoteVersion=Number(info.version);
+  remoteMetaAttribution=true;
+}
+
 async function saveSaleOrigin(id){
   const sale=DB.sales.find(s=>s.id===id);
   if(!sale) return;
   let origin;
-  try{origin=originForSave('es',sale);}catch(error){alert(error.message);return;}
+  try{await verifySaleEditor(3.3);origin=originForSave('es',sale);}catch(error){alert(error.message);return;}
   Object.assign(sale,origin);
   saveDB(false);
   await syncRemote('updateSaleOrigin',{id,...origin});
@@ -1865,9 +1874,13 @@ async function saveSaleEdit(id) {
     [['es-total',sale.total],['es-delcost',sale.deliveryCost],['es-delcharged',sale.deliveryCharged]]
       .some(([key,value])=>Number(val(key))!==Number(value||0));
   if(changedOrigin&&!detailsChanged){await saveSaleOrigin(id);return;}
-  if(changedOrigin){
-    try{originForSave('es',sale);}catch(error){alert(error.message);return;}
-  }
+  if(!detailsChanged)return;
+  let origin;
+  try{
+    await verifySaleEditor(3.4);
+    if(changedOrigin)origin=originForSave('es',sale);
+  }catch(error){alert(error.message);return;}
+  const previous={...sale};
   const amounts=[val('es-total'),val('es-delcost'),val('es-delcharged')].map(Number);
   if(!validSaleAmounts(...amounts) || saleCostCents(sale)===null){alert('Revisa importes y costos históricos antes de guardar.');return;}
   sale.customer = String(val('es-customer') || '').trim();
@@ -1884,9 +1897,16 @@ async function saveSaleEdit(id) {
   const y = window.scrollY;
   renderView(currentView);   // actualiza la lista de fondo; el modal sigue abierto
   window.scrollTo(0, y);
-  flashSaved('es-saved-flag');
-  await syncRemote('updateSale', sale);
-  if(changedOrigin) await saveSaleOrigin(id);
+  const changes={};
+  for(const key of ['customer','phone','zone','total','unitPrice','deliveryCost','deliveryCharged','profit']){
+    if(sale[key]!==previous[key])changes[key]=sale[key];
+  }
+  if(origin)Object.assign(sale,origin);
+  saveDB(false);
+  refreshSalesHistory();
+  const status=qs('es-saved-flag');
+  if(status){status.textContent=isConnected()?'Guardado en este equipo · revisa la cola de Sheets.':'Cambios guardados.';flashSaved('es-saved-flag');}
+  await syncRemote('editSaleDetails',{id,changes,origin});
 }
 
 /* ============ STOCK ============ */

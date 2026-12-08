@@ -241,6 +241,24 @@
   .cv-archive[open]>summary{border-bottom:1px solid var(--border);color:var(--text)}
   .cv-archive-list{padding:12px;display:grid;gap:8px}
   .cv-unit-note{font-size:11px;color:var(--text-muted);margin-top:4px}
+
+  .order-dialog{color-scheme:dark;width:min(720px,calc(100% - 32px));max-height:85vh;max-height:85dvh;overflow:auto;padding:clamp(18px,4vw,30px);background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:24px;box-shadow:0 24px 80px #0009}
+  .order-dialog::backdrop{background:#100b08b8}
+  .order-dialog h3{margin:0 0 18px;font-size:22px}
+  .order-dialog .form-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  .order-dialog input,.order-dialog select{display:block;min-height:42px;margin-top:5px}
+  .order-dialog details{margin-top:16px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2)}
+  .order-dialog summary{cursor:pointer}
+  .order-dialog details[open] summary{margin-bottom:14px}
+  .order-dialog form>p,.sales-section-nav,.order-actions{display:flex;flex-wrap:wrap;gap:8px}
+  .order-dialog form>p{margin:18px 0 0}
+  .sales-section-nav,.order-actions{margin-bottom:16px}
+  @media(max-width:480px){.order-dialog .form-grid{grid-template-columns:minmax(0,1fr)}}
+  .dispatch-copy-check{display:inline-flex;align-items:center;gap:8px;margin:6px 10px;text-transform:none;font-size:13px;cursor:pointer}
+  .dispatch-copy-check input{width:16px;height:16px;margin:0;accent-color:var(--accent-gold)}
+  .dispatch-month{margin:8px 14px 14px}
+  .dispatch-month>summary{text-transform:capitalize}
+  .dispatch-month>.card{margin:0 12px 12px}
 </style>
 </head>
 <body>
@@ -264,8 +282,6 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/><path d="M2 3h2l2.6 12.6a2 2 0 0 0 2 1.6h7.8a2 2 0 0 0 2-1.6L21 7H5.2"/></svg>
         Ventas
       </button>
-      <button class="nav-btn" data-view="pedidos" onclick="switchView('pedidos')">Pedidos por confirmar</button>
-      <button class="nav-btn" data-view="despacho" onclick="switchView('despacho')">Despacho e impresión</button>
       <button class="nav-btn" data-view="stock" onclick="switchView('stock')">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>
         Stock
@@ -840,7 +856,7 @@ function switchView(name){
   currentView = name;
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
   qs('view-'+name).classList.add('active');
-  document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active', b.dataset.view===name));
+  document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active', b.dataset.view===name || (b.dataset.view==='ventas' && ['pedidos','despacho'].includes(name))));
   qs('pageTitle').textContent = TITLES[name] || name;
   renderView(name);
 }
@@ -4268,14 +4284,16 @@ function metaFeatureReady(){
   return !isConnected()||remoteMetaAttribution;
 }
 function salesTabsHTML(){
-  return `<nav class="toolbar" aria-label="Secciones de Ventas">
-    <button type="button" class="btn small ${salesTab==='registro'?'':'secondary'}" onclick="showSalesTab('registro')">Registro e historial</button>
-    <button type="button" class="btn small ${salesTab==='anuncios'?'':'secondary'}" onclick="showSalesTab('anuncios')">Anuncios</button>
+  return `<nav class="toolbar sales-section-nav" aria-label="Secciones de Ventas">
+    <button type="button" class="btn small ${currentView==='pedidos'?'':'secondary'}" onclick="switchView('pedidos')">Pedidos por confirmar</button>
+    <button type="button" class="btn small ${currentView==='despacho'?'':'secondary'}" onclick="switchView('despacho')">Despacho e impresión</button>
+    <button type="button" class="btn small ${currentView==='ventas' && salesTab==='registro'?'':'secondary'}" onclick="showSalesTab('registro')">Registro e historial</button>
+    <button type="button" class="btn small ${currentView==='ventas' && salesTab==='anuncios'?'':'secondary'}" onclick="showSalesTab('anuncios')">Anuncios</button>
   </nav>`;
 }
 function showSalesTab(tab){
   salesTab=tab;
-  renderVentas();
+  switchView('ventas');
 }
 function channelsHTML(selected){
   const values=CHANNELS.includes(selected)?CHANNELS:[...CHANNELS,selected];
@@ -4463,12 +4481,62 @@ function stickerText(d){
   if(!Number.isFinite(balance)||balance<0)return '';
   return [d.cliente,d.telefono,d.entrega==='Recojo'?'Recojo':d.direccion,balance?'Cobrar '+money(balance/100):'PAGADO'].join('\n');
 }
+let archiveOpen=false;
+const openArchiveMonths=new Set();
+async function setStickerCopied(order, copied, control){
+  control.disabled=true;
+  const next={...order,fields:{...order.fields,stickerCopiado:copied},revision:(order.revision||0)+1};
+  try{
+    if(isConnected()){
+      const result=await apiPost('saveOrder',{order:next});
+      if(!result?.ok)throw Error(result?.error||'No se pudo guardar el cambio.');
+    }
+    DB.pedidos=DB.pedidos.map(item=>item.id===next.id?next:item);
+    saveDB(false);
+    if(currentView==='despacho')orderList('despacho');
+  }catch(error){
+    control.checked=!copied;
+    control.disabled=false;
+    alert(error.message);
+  }
+}
 function orderList(view){
   const pending=view==='pedidos', panel=qs('view-'+view);
-  const orders=(DB.pedidos||[]).filter(o=>!o.closed&&(pending?!orderSale(o):orderSale(o)?.deliveryStatus!=='Entregado')).slice().reverse();
-  panel.innerHTML='<div class="section-title">'+(pending?'Pedidos por confirmar':'Despacho e impresión')+'</div>'+
-    (pending?'<button class="btn" onclick="orderEditor()">Nuevo pedido</button> <button class="btn secondary" onclick="importOrder()">Pegar resultado de n8n</button>':'')+
-    (!orders.length?'<p class="hint">No hay pedidos pendientes en esta bandeja.</p>':'');
+  const orders=(DB.pedidos||[]).filter(o=>!o.closed&&(pending?!orderSale(o):o.fields.stickerCopiado||orderSale(o)?.deliveryStatus!=='Entregado')).slice().reverse();
+  panel.innerHTML=salesTabsHTML()+
+    (pending?'<div class="order-actions"><button class="btn" onclick="orderEditor()">Nuevo pedido</button> <button class="btn secondary" onclick="importOrder()">Pegar resultado de n8n</button></div>':'')+
+    (!orders.length?'<p class="empty">No hay pedidos pendientes en esta bandeja.</p>':'');
+  const archived=pending?[]:orders.filter(o=>o.fields.stickerCopiado);
+  const archive=document.createElement('details');
+  archive.className='cv-archive';
+  archive.open=archiveOpen;
+  archive.ontoggle=()=>{archiveOpen=archive.open;};
+  const title=document.createElement('summary');
+  title.textContent='Pedidos almacenados ('+archived.length+')';
+  archive.append(title);
+  const months=new Map();
+  for(const order of archived){
+    const date=String(order.fields.fecha||orderSale(order)?.date||'');
+    const month=/^\d{4}-(0[1-9]|1[0-2])-/.test(date)?date.slice(0,7):'';
+    if(!months.has(month))months.set(month,[]);
+    months.get(month).push(order);
+  }
+  const groups=new Map();
+  for(const month of [...months.keys()].sort().reverse()){
+    const group=document.createElement('details');
+    group.className='cv-archive dispatch-month';
+    group.open=openArchiveMonths.has(month);
+    group.ontoggle=()=>{if(group.open)openArchiveMonths.add(month);else openArchiveMonths.delete(month);};
+    const label=document.createElement('summary');
+    const period=month?new Intl.DateTimeFormat('es-PE',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T00:00:00Z')):'Sin fecha';
+    label.textContent=period+' ('+months.get(month).length+')';
+    group.append(label);
+    months.get(month).forEach(order=>groups.set(order.id,group));
+    archive.append(group);
+  }
+  if(!pending&&orders.every(o=>o.fields.stickerCopiado)&&orders.length){
+    panel.insertAdjacentHTML('beforeend','<p class="empty">No hay stickers pendientes de copiar.</p>');
+  }
   for(const o of orders){
     const d=orderValues(o), card=document.createElement('article'); card.className='card';card.style.marginTop='12px';
     const sticker=stickerText(d);
@@ -4479,17 +4547,31 @@ function orderList(view){
     else{
       const preview=document.createElement('pre');preview.style.whiteSpace='pre-wrap';preview.textContent=sticker||'Completa los datos de entrega y cobro.';card.append(preview);
       if(sticker)action('Copiar sticker',async()=>{try{await navigator.clipboard.writeText(sticker);showSyncBanner('Sticker copiado.',false);}catch{prompt('Copia este sticker:',sticker);}});
+      if(sticker||d.stickerCopiado){
+        const label=document.createElement('label');
+        label.className='dispatch-copy-check';
+        const check=document.createElement('input');
+        check.type='checkbox';
+        check.checked=Boolean(d.stickerCopiado);
+        check.onchange=()=>setStickerCopied(o,check.checked,check);
+        label.append(check,'Ya copiado');
+        card.append(label);
+      }
       if(orderSale(o))action('Editar venta',()=>editSale(o.id));
     }
-    panel.append(card);
+    (groups.get(o.id)||panel).append(card);
+  }
+  if(!pending){
+    if(!archived.length)archive.insertAdjacentHTML('beforeend','<p class="empty">Todavía no hay pedidos almacenados.</p>');
+    panel.append(archive);
   }
 }
 function orderEditor(existing,seed={},source=''){
   const o=existing||{id:'CV-'+uid(),source,fields:{fecha:todayStr(),entrega:'Lima',...seed}};
   const sale=orderSale(o), d=orderValues(o);
-  const dlg=document.createElement('dialog');dlg.style.cssText='width:min(720px,92vw);max-height:85vh;overflow:auto;padding:20px';
+  const dlg=document.createElement('dialog');dlg.className='order-dialog';dlg.setAttribute('aria-labelledby','order-dialog-title');
   const options=(values,selected)=>values.map(v=>'<option '+(v===selected?'selected':'')+' value="'+esc(v)+'">'+esc(v||'— Pendiente —')+'</option>').join('');
-  dlg.innerHTML='<form><h3>Pedido '+esc(o.id)+'</h3><div class="form-grid">'+Object.entries(orderLabels).map(([key,label])=>{
+  dlg.innerHTML='<form><h3 id="order-dialog-title">'+(existing?'Editar pedido '+esc(o.id):'Nuevo pedido')+'</h3><div class="form-grid">'+Object.entries(orderLabels).map(([key,label])=>{
     const value=d[key]??(key==='cobro'?'Por cobrar':''), disabled=sale&&['cliente','telefono','direccion','producto','packs','total con envio','envio cobrado','costo','fecha','canal'].includes(key)?' disabled':'';
     if(key==='anuncio')return '<label>Anuncio de origen<select name="anuncio" '+(sale?'disabled':'')+'><option value="">— Pendiente —</option>'+metaCatalog().filter(c=>c.active||c.id===value).map(c=>'<option value="'+esc(c.id)+'" '+(value===c.id?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></label>';
     const attrs=' name="'+esc(key)+'"'+disabled;

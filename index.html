@@ -264,6 +264,8 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/><path d="M2 3h2l2.6 12.6a2 2 0 0 0 2 1.6h7.8a2 2 0 0 0 2-1.6L21 7H5.2"/></svg>
         Ventas
       </button>
+      <button class="nav-btn" data-view="pedidos" onclick="switchView('pedidos')">Pedidos por confirmar</button>
+      <button class="nav-btn" data-view="despacho" onclick="switchView('despacho')">Despacho e impresión</button>
       <button class="nav-btn" data-view="stock" onclick="switchView('stock')">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>
         Stock
@@ -309,7 +311,7 @@
       <div class="today" id="todayLabel"></div>
     </div>
     <section class="view" id="view-dashboard"></section>
-    <section class="view" id="view-ventas"></section>
+    <section class="view" id="view-pedidos"></section><section class="view" id="view-despacho"></section><section class="view" id="view-ventas"></section>
     <section class="view" id="view-stock"></section>
     <section class="view" id="view-ads"></section>
     <section class="view" id="view-egresos"></section>
@@ -326,7 +328,7 @@
 const STORE_KEY = 'casa_vieja_db';
 const CONN_KEY = 'casa_vieja_conn_config';
 
-const TITLES = {
+const TITLES = { pedidos:'Pedidos por confirmar', despacho:'Despacho e impresión',
   dashboard: 'Dashboard',
   ventas: 'Ventas',
   stock: 'Stock',
@@ -379,7 +381,7 @@ let currentView = 'dashboard';
 let selectedDashboardMonth = null; // se fija en todayStr() al primer render
 
 function defaultDB(){ 
-  return { products:[], sales:[], movements:[], ads:[], expenses:[], lotes:[], baseProducts:[], settings:{}, fund:[], inv_items:[], inv_events:[] }; 
+  return { pedidos:[], products:[], sales:[], movements:[], ads:[], expenses:[], lotes:[], baseProducts:[], settings:{}, fund:[], inv_items:[], inv_events:[] }; 
 }
 
 function loadDB(){
@@ -654,6 +656,7 @@ async function refreshFromRemote() {
     remoteVersion = Number(data.version) || 2;
     remoteMetaAttribution = data.metaAttribution === true;
     DB = {
+      pedidos: Array.isArray(source.pedidos)?source.pedidos:(DB.pedidos||[]),
       products: (source.products || []).map(normalizeProduct),
       sales: (source.sales || []).map(normalizeSale),
       meta_creatives: Array.isArray(source.meta_creatives)?source.meta_creatives:(DB.meta_creatives||null),
@@ -844,6 +847,7 @@ function switchView(name){
 
 function renderView(name){
   if(name==='dashboard') renderDashboard();
+  else if(name==='pedidos'||name==='despacho') orderList(name);
   else if(name==='ventas') renderVentas();
   else if(name==='stock') renderStock();
   else if(name==='ads') renderAds();
@@ -1510,7 +1514,7 @@ async function addSale(){
   if(!activeLote || ![product.grindType||'molido','ambos'].includes(activeLote.type) || !(Number(activeLote.costPerKgRoasted)>0) || !Number.isSafeInteger(Number(product.weightGrams)) || !(product.weightGrams>0)){ alert('Completa el lote compatible, el costo y el peso antes de registrar.'); return; }
 
   const sale = {
-    id: uid(), createdAt: Date.now(),
+    id: qs('sf-date').dataset.order || uid(), createdAt: Date.now(),
     date: val('sf-date') || todayStr(),
     productId, productName: product.name,
     qty, unitPrice: price, total,
@@ -1530,6 +1534,7 @@ async function addSale(){
 
   let invEvsSale;
   try { invEvsSale=planCoffeeSale([{grind:product.grindType||'molido',size:presentationBagSize(product),n:qty*(product.unitsPerSale||1),loteId:activeLote.id}],val('sf-dispatch')||'lima',qty,product.unitsPerSale||1,sale); } catch(e){ alert(e.message); return; }
+  if(sale.id.startsWith("CV-") && !(await approveOrderSale(sale.id)))return;
   DB.sales.push(sale);
 
   let mv;
@@ -1583,7 +1588,7 @@ async function addComboSale(origin){
   const productName = String(val('sf-combo-name') || '').trim() || autoName;
 
   const sale = {
-    id: uid(), createdAt: Date.now(),
+    id: qs('sf-date').dataset.order || uid(), createdAt: Date.now(),
     date: val('sf-date') || todayStr(),
     productId: '', productName,
     qty: 1, unitPrice: price, total: price,
@@ -1603,6 +1608,7 @@ async function addComboSale(origin){
 
   let invEvsCombo;
   try { invEvsCombo=planCoffeeSale(entries.map(e=>({grind:e.grindType,size:e.weightGrams,n:1,loteId:e.loteId})),val('sf-dispatch')||'lima',1,entries.length,sale); } catch(e){alert(e.message);return;}
+  if(sale.id.startsWith("CV-") && !(await approveOrderSale(sale.id)))return;
   DB.sales.push(sale);
 
   const movements = [];
@@ -1724,6 +1730,8 @@ async function deleteSale(id){
     DB.movements.push(movement);
     operations.push([action,record],['addMovement',movement]);
   }
+  const order=(DB.pedidos||[]).find(o=>o.id===id);
+  if(order){order.closed=true;operations.push(['upsertItem',{collection:'pedidos',item:order}]);}
   DB.sales=DB.sales.filter(s=>s.id!==id);
   operations.push(['deleteSale',{id}]);
   saveDB(false);
@@ -4165,7 +4173,7 @@ function updateBoxQuote(){
 async function addBoxSale(origin){
   if(isConnected()&&remoteVersion<3.2){alert('Espera a que cargue Sheets y confirma Apps Script v3.2 antes de registrar el box.');return;}
   let draft,plan;
-  const id=uid();
+  const id=qs('sf-date').dataset.order || uid();
   try{
     draft=boxDraft();
     if(!validSaleAmounts(draft.price,draft.deliveryCost,draft.deliveryCharged)||!Number.isSafeInteger(cents(draft.price)*draft.qty)) throw Error('Ingresa un precio positivo por box y revisa los montos de envío.');
@@ -4181,6 +4189,7 @@ async function addBoxSale(origin){
     deliveryStatus:val('sf-delivery')||'Pendiente',zone:val('sf-zone').trim(),
     deliveryCost:amounts.shipping/100,deliveryCharged:amounts.charged/100,profit:amounts.net/100,combo:draft.lines
   };
+  if(id.startsWith("CV-") && !(await approveOrderSale(id)))return;
   const ops=[['addSale',sale],['upsertItems',{collection:'inv_events',items:plan.events}]];
   for(const [baseId,n] of plan.legacy){
     const base=baseProductById(baseId);
@@ -4399,7 +4408,7 @@ let lastUserInteraction = Date.now();
   document.addEventListener(evt, ()=>{ lastUserInteraction = Date.now(); }, true);
 });
 
-const SAFE_REFRESH_VIEWS = ['dashboard', 'delivery', 'stock', 'ads', 'egresos', 'clientes'];
+const SAFE_REFRESH_VIEWS = ['pedidos','despacho','dashboard', 'delivery', 'stock', 'ads', 'egresos', 'clientes'];
 const INTERACTION_QUIET_MS = 15000;
 
 async function tryLiveRefresh(){
@@ -4407,7 +4416,7 @@ async function tryLiveRefresh(){
   if(document.visibilityState !== 'visible') return;
   if(hasPendingSync()) return; // hay cambios sin guardar en Sheets: no pisar con datos viejos
   if(Date.now() - lastUserInteraction < INTERACTION_QUIET_MS) return; // el usuario está activo: no interrumpir
-  if(document.getElementById('modal-edit-sale') || document.getElementById('inv-modal') || qs('modal-container')?.innerHTML.trim()) return; // hay un modal de edición abierto
+  if(document.querySelector('dialog[open]') || document.getElementById('modal-edit-sale') || document.getElementById('inv-modal') || qs('modal-container')?.innerHTML.trim()) return; // hay un modal de edición abierto
 
   const isTyping = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'TEXTAREA');
   if(isTyping) return;
@@ -4425,6 +4434,144 @@ setInterval(() => { if(outbox.length) flushOutbox(); }, 10000); // reintento aut
 window.addEventListener('online', () => flushOutbox());
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible'){ flushOutbox().then(tryLiveRefresh); } });
 window.addEventListener('focus', () => { flushOutbox().then(tryLiveRefresh); });
+const orderLabels = {
+  entrega:'Destino del pedido', cliente:'Nombre', telefono:'Teléfono', producto:'Producto o pack', packs:'Cantidad de packs',
+  'bolsas por pack':'Bolsas por pack','gramos por bolsa':'Gramos por bolsa',
+  presentacion:'Presentación', molienda:'Tipo de molienda',
+  cobro:'Cobro en la entrega', direccion:'Dirección y referencia', dni:'DNI', agencia:'Transportadora', destino:'Agencia o destino',
+  'total con envio':'Total con envío (S/)', 'envio cobrado':'Envío cobrado (S/)', 'abono verificado':'Abono verificado (S/)',
+  canal:'Canal de venta', anuncio:'Anuncio de origen', costo:'Costo real del delivery (S/)', fecha:'Fecha del pedido'
+};
+const orderChoices={canal:CHANNELS,presentacion:['Grano','Molido','Mixto'],cobro:['Por cobrar','Pagado'],entrega:['Lima','Provincia'],agencia:['Shalom','Olva']};
+function orderSale(o){return DB.sales.find(s=>s.id===o.id);}
+function orderValues(o){
+  const s=orderSale(o), d={...o.fields};
+  if(s) Object.assign(d,{cobro:s.paymentStatus==='Pagado'?'Pagado':'Por cobrar',cancelado:s.paymentStatus==='Cancelado',canal:s.channel,anuncio:s.metaCreativeId,costo:s.deliveryCost,fecha:s.date,'envio cobrado':s.deliveryCharged,cliente:s.customer,telefono:s.phone,direccion:s.zone,producto:s.productName,
+    'total con envio':(cents(s.total)+cents(s.deliveryCharged))/100,
+    'abono verificado':s.paymentStatus==='Pagado'?(cents(s.total)+cents(s.deliveryCharged))/100:d['abono verificado']});
+  return d;
+}
+function stickerText(d){
+  if(d.cancelado)return '';
+  const province=d.entrega==='Provincia';
+  const needed=province?['cliente','dni','telefono','agencia','destino']:['cliente','telefono'];
+  if(d.entrega==='Lima')needed.push('direccion');
+  if(!d.entrega||needed.some(k=>!String(d[k]??'').trim()))return '';
+  if(province)return [d.cliente,'DNI '+d.dni,d.telefono,d.agencia+' · '+d.destino].join('\n');
+  if(d.cobro!=='Pagado' && !String(d['total con envio']??'').trim())return '';
+  const balance=d.cobro==='Pagado'?0:cents(d['total con envio'])-cents(d['abono verificado']||0);
+  if(!Number.isFinite(balance)||balance<0)return '';
+  return [d.cliente,d.telefono,d.entrega==='Recojo'?'Recojo':d.direccion,balance?'Cobrar '+money(balance/100):'PAGADO'].join('\n');
+}
+function orderList(view){
+  const pending=view==='pedidos', panel=qs('view-'+view);
+  const orders=(DB.pedidos||[]).filter(o=>!o.closed&&(pending?!orderSale(o):orderSale(o)?.deliveryStatus!=='Entregado')).slice().reverse();
+  panel.innerHTML='<div class="section-title">'+(pending?'Pedidos por confirmar':'Despacho e impresión')+'</div>'+
+    (pending?'<button class="btn" onclick="orderEditor()">Nuevo pedido</button> <button class="btn secondary" onclick="importOrder()">Pegar resultado de n8n</button>':'')+
+    (!orders.length?'<p class="hint">No hay pedidos pendientes en esta bandeja.</p>':'');
+  for(const o of orders){
+    const d=orderValues(o), card=document.createElement('article'); card.className='card';card.style.marginTop='12px';
+    const sticker=stickerText(d);
+    card.innerHTML='<strong>'+esc(d.cliente||'Cliente pendiente')+'</strong> · '+esc(o.id)+'<p>'+esc([d.producto,(d.packs||'?')+' pack(s) × '+(d['bolsas por pack']||'?')+' bolsa(s) de '+(d['gramos por bolsa']||'?')+' g',d.presentacion,d.molienda,d.entrega].filter(Boolean).join(' · '))+'</p>';
+    const action=(label,fn)=>{const btn=document.createElement('button');btn.className='btn secondary small';btn.textContent=label;btn.onclick=fn;card.append(btn,' ');};
+    action('Editar pedido',()=>orderEditor(o));
+    if(pending)action('Revisar y registrar venta',()=>reviewOrder(o));
+    else{
+      const preview=document.createElement('pre');preview.style.whiteSpace='pre-wrap';preview.textContent=sticker||'Completa los datos de entrega y cobro.';card.append(preview);
+      if(sticker)action('Copiar sticker',async()=>{try{await navigator.clipboard.writeText(sticker);showSyncBanner('Sticker copiado.',false);}catch{prompt('Copia este sticker:',sticker);}});
+      if(orderSale(o))action('Editar venta',()=>editSale(o.id));
+    }
+    panel.append(card);
+  }
+}
+function orderEditor(existing,seed={},source=''){
+  const o=existing||{id:'CV-'+uid(),source,fields:{fecha:todayStr(),entrega:'Lima',...seed}};
+  const sale=orderSale(o), d=orderValues(o);
+  const dlg=document.createElement('dialog');dlg.style.cssText='width:min(720px,92vw);max-height:85vh;overflow:auto;padding:20px';
+  const options=(values,selected)=>values.map(v=>'<option '+(v===selected?'selected':'')+' value="'+esc(v)+'">'+esc(v||'— Pendiente —')+'</option>').join('');
+  dlg.innerHTML='<form><h3>Pedido '+esc(o.id)+'</h3><div class="form-grid">'+Object.entries(orderLabels).map(([key,label])=>{
+    const value=d[key]??(key==='cobro'?'Por cobrar':''), disabled=sale&&['cliente','telefono','direccion','producto','packs','total con envio','envio cobrado','costo','fecha','canal'].includes(key)?' disabled':'';
+    if(key==='anuncio')return '<label>Anuncio de origen<select name="anuncio" '+(sale?'disabled':'')+'><option value="">— Pendiente —</option>'+metaCatalog().filter(c=>c.active||c.id===value).map(c=>'<option value="'+esc(c.id)+'" '+(value===c.id?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></label>';
+    const attrs=' name="'+esc(key)+'"'+disabled;
+    const numeric=['packs','bolsas por pack','gramos por bolsa','total con envio','envio cobrado','abono verificado','costo'].includes(key);
+    return '<label>'+esc(label)+(orderChoices[key]?'<select'+attrs+'>'+options(key==='entrega'&&value==='Recojo'?['Lima','Provincia','Recojo']:key==='cobro'?orderChoices[key]:['',...orderChoices[key]],value)+'</select>':'<input'+attrs+' type="'+(numeric?'number':key==='fecha'?'date':'text')+'" '+(numeric?'min="0" step="'+(['packs','bolsas por pack','gramos por bolsa'].includes(key)?'1':'0.01')+'"':'')+' value="'+esc(value)+'">')+'</label>';
+  }).join('')+'</div><p><button class="btn" type="submit">Guardar pedido</button> <button type="button" class="btn secondary">Cerrar</button></p></form>';
+  document.body.append(dlg);dlg.onclose=()=>dlg.remove();dlg.querySelector('[type=button]').onclick=()=>dlg.close();
+  const form=dlg.querySelector('form');
+  const details=document.createElement('details');
+  const summary=document.createElement('summary');summary.textContent='Producto, venta y costos';
+  const extras=document.createElement('div');extras.className='form-grid';
+  details.append(summary,extras);
+  form.querySelector('.form-grid').after(details);
+  for(const name of ['producto','packs','bolsas por pack','gramos por bolsa','presentacion','molienda','envio cobrado','canal','anuncio','costo','fecha']){
+    extras.append(form.elements.namedItem(name).parentElement);
+  }
+  function updateDeliveryFields(){
+    const province=form.elements.entrega.value==='Provincia';
+    for(const name of ['dni','agencia','destino','abono verificado','direccion','cobro']){
+      const control=form.elements.namedItem(name);
+      const visible=['direccion','cobro'].includes(name)?!province:province;
+      control.parentElement.hidden=!visible;
+      control.parentElement.style.display=visible?'':'none';
+      control.disabled=!visible||Boolean(sale&&['direccion','cobro'].includes(name));
+    }
+  }
+  form.elements.entrega.onchange=updateDeliveryFields;updateDeliveryFields();
+  dlg.querySelector('form').onsubmit=async e=>{
+    e.preventDefault();const btn=e.submitter;btn.disabled=true;
+    try{
+      const fields={...o.fields,...Object.fromEntries(new FormData(e.target))};
+      if(fields.anuncio&&fields.canal&&fields.canal!==META_CHANNEL)throw Error('Para atribuir un anuncio selecciona el canal Meta Ads.');
+      if(!fields.cliente?.trim()&&!fields.producto?.trim())throw Error('Completa el nombre o el producto.');
+      if(fields.entrega==='Provincia'&&String(fields['total con envio']??'').trim()&&Number(fields['abono verificado'])>Number(fields['total con envio']))throw Error('El abono supera el total.');
+      const next={...o,fields,revision:(o.revision||0)+1};
+      if(isConnected()){const res=await apiPost('saveOrder',{order:next});if(!res?.ok)throw Error(res?.error||'No se pudo guardar en Sheets.');}
+      DB.pedidos=(DB.pedidos||[]).filter(x=>x.id!==next.id).concat(next);saveDB(false);dlg.close();renderView(currentView);
+    }catch(err){alert(err.message);}finally{btn.disabled=false;}
+  };dlg.showModal();
+}
+function importOrder(){
+  const raw=prompt('Pega el JSON de un pedido del nodo Preparar pedido para revisión.');if(!raw)return;
+  try{
+    const data=JSON.parse(raw), row=Array.isArray(data)&&data.length===1?data[0]:data;
+    if(!row.id_origen||!row.datos||typeof row.datos!=='object')throw Error('Se necesita un pedido con id_origen y datos.');
+    const old=(DB.pedidos||[]).find(o=>o.source===row.id_origen);
+    if(old){alert('Este mensaje ya corresponde al pedido '+old.id);return;}
+    orderEditor(null,{...row.datos,telefono:row.telefono||'',fecha:row.fecha_evento?new Date(Number(row.fecha_evento)*1000).toLocaleDateString('en-CA',{timeZone:'America/Lima'}):todayStr()},String(row.id_origen));
+  }catch(e){alert(e.message);}
+}
+function reviewOrder(o){
+  if(orderSale(o))return;
+  salesTab='registro';switchView('ventas');
+  const form=qs('sf-date');form.dataset.order=o.id;const d=o.fields;
+  const set=(key,value)=>{if(qs('sf-'+key))qs('sf-'+key).value=value??'';};
+  const matches=DB.products.filter(prod=>prod.name.toLowerCase()===String(d.producto).toLowerCase()&&(!d.presentacion||prod.grindType===d.presentacion.toLowerCase()));
+  set('product',matches.length===1?matches[0].id:'');onSaleProductChange();
+  set('date',d.fecha||todayStr());set('qty',d.packs||1);
+  set('price',d['total con envio']!==''&&d['total con envio']!=null?(Number(d['total con envio'])-Number(d['envio cobrado']||0))/Number(d.packs||1):'');
+  set('customer',d.cliente);set('phone',d.telefono);set('zone',d.direccion||d.destino);
+  set('delcharged',d['envio cobrado']);set('delcost',d.costo);
+  set('channel',d.canal||(d.anuncio?META_CHANNEL:'WhatsApp Directo'));toggleOriginField('sf');if(val('sf-channel')===META_CHANNEL)set('origin',d.anuncio||'');set('dispatch',d.entrega==='Provincia'?'provincia':'lima');
+  set('payment',(d.entrega!=='Provincia'&&d.cobro==='Pagado')||Number(d['total con envio'])>0&&cents(d['abono verificado'])===cents(d['total con envio'])?'Pagado':'Pendiente');
+  const heading=qs('view-ventas').querySelector('.section-title');heading.textContent='Confirmar pedido '+o.id+' · '+(d.producto||'Selecciona producto');
+  const button=qs('view-ventas').querySelector('button[onclick*="addSale"]');button.textContent='Confirmar y registrar venta';
+}
+async function approveOrderSale(id){
+  if(!id.startsWith('CV-'))return true;
+  const o=(DB.pedidos||[]).find(x=>x.id===id);
+  try{
+    if(!o||orderSale(o))throw Error('Este pedido ya se procesó o no está disponible.');
+    if(!val('sf-delcost').trim())throw Error('Completa el costo real del delivery. Ingresa 0 si corresponde.');
+    if(isConnected()){
+      let owner=sessionStorage.getItem('claim-'+id);
+      if(!owner){owner=uid();sessionStorage.setItem('claim-'+id,owner);}
+      const res=await apiPost('claimOrder',{id,owner,revision:o.revision});
+      if(!res?.ok)throw Error(res?.error||'No se pudo verificar el pedido.');
+    }
+    return true;
+  }catch(e){alert(e.message);return false;}
+}
+
 </script>
 </body>
 </html>

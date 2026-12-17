@@ -3984,8 +3984,8 @@ const BOX_ACCESSORIES = [
   {name:'Prensa',match:/^prensas?(?: francesa[s]?)?$/i},
 ];
 function boxCoffeeCount(){
-  const n=Number(val('box-count'));
-  return Number.isInteger(n)&&n>=1&&n<=8?n:0;
+  const raw=val('box-count');
+  return /^[0-8]$/.test(raw)?Number(raw):null;
 }
 function boxCoffeeLine(i){
   const key='box-line-'+i;
@@ -4010,7 +4010,7 @@ function boxPanelHTML(){
   return `<div id="sf-box-block" class="card" hidden style="margin:14px 0">
     <h3>🎁 Armar box navideño</h3>
     <div class="form-grid">
-      ${boxSelect('Bolsas de café por box','box-count',Array.from({length:8},(_,i)=>[i+1,String(i+1)]),'renderBoxCoffeeRows()')}
+      ${boxSelect('Bolsas de café por box','box-count',Array.from({length:9},(_,i)=>[i,String(i)]),'renderBoxCoffeeRows()')}
       <div><label for="box-taza">Tazas por box</label><input id="box-taza" type="number" inputmode="numeric" min="0" step="1" value="0" required oninput="updateBoxComposition()"></div>
       <div><label for="box-prensa">Prensas por box</label><input id="box-prensa" type="number" inputmode="numeric" min="0" step="1" value="0" required oninput="updateBoxComposition()"></div>
     </div>
@@ -4026,7 +4026,7 @@ function boxPanelHTML(){
   </div>`;
 }
 function renderBoxCoffeeRows(){
-  const rows=qs('box-lines'), count=boxCoffeeCount();
+  const rows=qs('box-lines'), count=boxCoffeeCount()??0;
   while(rows.children.length>count) rows.lastElementChild.remove();
   for(let i=rows.children.length;i<count;i++){
     const key='box-line-'+i;
@@ -4052,7 +4052,7 @@ function boxSuggestedPrice(){
     }
     return JSON.stringify([...quantities.entries()].sort(([a],[b])=>a.localeCompare(b)));
   };
-  const selected=Array.from({length:boxCoffeeCount()},(_,i)=>boxCoffeeLine(i));
+  const selected=Array.from({length:boxCoffeeCount()??0},(_,i)=>boxCoffeeLine(i));
   const accessories=BOX_ACCESSORIES.map(line=>({...line,qty:boxAccessoryQuantity(line)}));
   if(accessories.some(line=>line.qty===null)) return null;
   selected.push(...accessories,...BOX_INCLUDED);
@@ -4098,7 +4098,7 @@ function renderBoxCoffee(index){
 }
 function boxDraft(){
   const count=boxCoffeeCount();
-  if(!count) throw Error('Selecciona entre 1 y 8 cafés por box.');
+  if(count===null) throw Error('Selecciona entre 0 y 8 cafés por box.');
   const qty=Number(val('sf-qty')), price=Number(val('sf-price'));
   const date=val('sf-date'), deliveryCost=Number(val('sf-delcost')), deliveryCharged=Number(val('sf-delcharged'));
   const {year,month,day}=boxToday();
@@ -4220,7 +4220,7 @@ async function addBoxSale(origin){
   const sale={
     id,createdAt:Date.now(),date:draft.date,productId:'',productName:'Box navideño personalizado',
     qty:draft.qty,unitPrice:cents(draft.price)/100,total:amounts.total/100,unitCostUsed:amounts.cost/draft.qty/100,
-    loteIdUsed:draft.coffee[0].loteId,...origin,channel:origin.channel||'Otro',customer:val('sf-customer').trim(),
+    loteIdUsed:draft.coffee[0]?.loteId??'',...origin,channel:origin.channel||'Otro',customer:val('sf-customer').trim(),
     phone:val('sf-phone').trim(),paymentStatus:val('sf-payment')||'Pendiente',
     deliveryStatus:val('sf-delivery')||'Pendiente',zone:val('sf-zone').trim(),
     deliveryCost:amounts.shipping/100,deliveryCharged:amounts.charged/100,profit:amounts.net/100,combo:draft.lines

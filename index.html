@@ -360,9 +360,11 @@ const TITLES = { pedidos:'Pedidos por confirmar', despacho:'Despacho e impresió
 const MONTH_NAMES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 const FULL_MONTH_NAMES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 
+const REPURCHASE_CHANNEL = 'Recompra';
 const CHANNELS = [
   'Meta Ads (Facebook/Instagram)',
   'WhatsApp Directo',
+  REPURCHASE_CHANNEL,
   'Recomendación / Orgánico',
   'Feria / Evento',
   'Otro'
@@ -397,7 +399,7 @@ let currentView = 'dashboard';
 let selectedDashboardMonth = null; // se fija en todayStr() al primer render
 
 function defaultDB(){ 
-  return { pedidos:[], products:[], sales:[], movements:[], ads:[], expenses:[], lotes:[], baseProducts:[], settings:{}, fund:[], inv_items:[], inv_events:[] }; 
+  return { customer_contacts:[], pedidos:[], products:[], sales:[], movements:[], ads:[], expenses:[], lotes:[], baseProducts:[], settings:{}, fund:[], inv_items:[], inv_events:[] }; 
 }
 
 function loadDB(){
@@ -672,6 +674,7 @@ async function refreshFromRemote() {
     remoteVersion = Number(data.version) || 2;
     remoteMetaAttribution = data.metaAttribution === true;
     DB = {
+      customer_contacts: Array.isArray(source.customer_contacts)?source.customer_contacts:(DB.customer_contacts||[]),
       pedidos: Array.isArray(source.pedidos)?source.pedidos:(DB.pedidos||[]),
       products: (source.products || []).map(normalizeProduct),
       sales: (source.sales || []).map(normalizeSale),
@@ -1061,6 +1064,7 @@ function renderDashboard(){
   qs('todayLabel').textContent = new Date().toLocaleDateString('es-PE',{weekday:'long',day:'2-digit',month:'long'});
 
   const html = `
+    ${restockAlertHTML()}
     ${DB.products.length===0 ? `<div class="empty" style="margin-bottom:20px;">Todavía no tienes productos cargados. Ve a <b>Configuración</b> para agregar tu catálogo.</div>` : ''}
 
     <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px; flex-wrap:wrap;">
@@ -1201,6 +1205,7 @@ function renderVentas(){
 
   const html = `
     ${salesTabsHTML()}
+    <div id="sales-restock-alert">${restockAlertHTML()}</div>
     <div class="section-title">Registrar nueva venta</div>
     <div class="card">
       <div style="background:rgba(212,160,23,0.12); border-left:4px solid var(--accent-gold); padding:10px 14px; margin-bottom:15px; border-radius:4px; font-size:0.85rem; display:flex; flex-direction:column; gap:6px;">
@@ -1218,11 +1223,11 @@ function renderVentas(){
         <div id="sf-product-field"><label>Producto</label><select id="sf-product" onchange="onSaleProductChange()">${productOptionsHTML()}${boxSeasonOpen()?'<optgroup label="Temporada de diciembre"><option value="'+BOX_PRODUCT+'">🎁 Box navideño</option></optgroup>':''}</select></div>
         <div id="sf-qty-field"><label id="sf-qty-label">Cantidad</label><input type="number" id="sf-qty" min="1" value="1" oninput="updateBoxQuote()"></div>
         <div><label id="sf-price-label">Precio unitario (S/)</label><input type="number" id="sf-price" step="0.01" value="0" oninput="updateComboPreview(); updateBoxQuote()"></div>
-        <div><label for="sf-channel">Canal</label><select id="sf-channel" onchange="toggleOriginField('sf')">${channelsHTML(CHANNELS[0])}</select>
+        <div><label for="sf-channel">Canal</label><select id="sf-channel" onchange="this.dataset.manual='1'; toggleOriginField('sf')">${channelsHTML(CHANNELS[0])}</select>
           ${originFieldHTML('sf',CHANNELS[0])}
         </div>
-        <div><label>Cliente (opcional)</label><input type="text" id="sf-customer" placeholder="Nombre"></div>
-        <div><label>Teléfono (opcional)</label><input type="text" id="sf-phone" placeholder="Ej: 987654321"></div>
+        <div><label>Cliente (opcional)</label><input type="text" id="sf-customer" placeholder="Nombre" onchange="updateSaleCustomer()"></div>
+        <div><label>Teléfono (opcional)</label><input type="text" id="sf-phone" placeholder="Ej: 987654321" onchange="updateSaleCustomer()"><span id="sf-customer-status" class="hint" role="status"></span></div>
         <div><label>Estado de pago</label><select id="sf-payment">${PAYMENT_STATUSES.map(s=>`<option>${s}</option>`).join('')}</select></div>
         <div><label>Estado de entrega</label><select id="sf-delivery">${DELIVERY_STATUSES.map(s=>`<option>${s}</option>`).join('')}</select></div>
         <div><label>Costo real de envío (S/)</label><input type="number" id="sf-delcost" step="0.01" value="0" oninput="updateComboPreview(); updateBoxQuote()"></div>
@@ -1501,6 +1506,7 @@ function pill(status){
 
 async function addSale(){
   if(rapidFire('addSale')) return;
+  updateSaleCustomer();
   let origin;
   try{origin=originForSave('sf');}catch(error){alert(error.message);return;}
   const isCombo = qs('sf-combo-toggle') && qs('sf-combo-toggle').checked;
@@ -1806,6 +1812,10 @@ function editSale(id) {
         </div>` : ''}
         <div class="form-grid" style="grid-template-columns:1fr 1fr; gap:10px;">
           <div>
+            <label for="es-date">Fecha de venta</label>
+            <input type="date" id="es-date" value="${esc(sale.date)}" required>
+          </div>
+          <div>
             <label>Cliente</label>
             <input type="text" id="es-customer" value="${esc(String(sale.customer || ''))}">
           </div>
@@ -1833,7 +1843,7 @@ function editSale(id) {
         <div style="margin-top:15px; display:flex; gap:10px; justify-content:flex-end;">
           <span id="es-saved-flag" style="align-self:center; color:var(--accent-green); font-weight:600; font-size:13px; opacity:0; transition:opacity .2s;">✓ Guardado</span>
           <button class="btn secondary" onclick="closeModalSale()">Cerrar</button>
-          <button class="btn" onclick="saveSaleEdit('${sale.id}')">Guardar</button>
+          <button class="btn" onclick="this.disabled=true; saveSaleEdit('${sale.id}').finally(()=>this.disabled=false)">Guardar</button>
         </div>
       </div>
     </div>
@@ -1869,44 +1879,44 @@ async function saveSaleEdit(id) {
   if (!sale) return;
 
   const changedOrigin=val('es-channel')!==(sale.channel||'')||val('es-origin')!==saleOriginId(sale);
-  const detailsChanged=[['es-customer',sale.customer],['es-phone',sale.phone],['es-zone',sale.zone]]
-    .some(([key,value])=>val(key).trim()!==String(value||'').trim())||
-    [['es-total',sale.total],['es-delcost',sale.deliveryCost],['es-delcharged',sale.deliveryCharged]]
-      .some(([key,value])=>Number(val(key))!==Number(value||0));
-  if(changedOrigin&&!detailsChanged){await saveSaleOrigin(id);return;}
-  if(!detailsChanged)return;
+  const date=val('es-date');
+  const dateChanged=date!==sale.date;
+  if(dateChanged&&!validDate(date)){alert('Ingresa una fecha de venta válida.');return;}
+  const changes={};
+  for(const [id,key] of [['es-customer','customer'],['es-phone','phone'],['es-zone','zone']]){
+    const value=val(id).trim();
+    if(value!==String(sale[key]||'').trim()) changes[key]=value;
+  }
+  const amounts=[val('es-total'),val('es-delcost'),val('es-delcharged')].map(Number);
+  const amountKeys=['total','deliveryCost','deliveryCharged'];
+  if(amountKeys.some((key,i)=>amounts[i]!==Number(sale[key]||0))){
+    if(!validSaleAmounts(...amounts)||saleCostCents(sale)===null){
+      alert('Revisa importes y costos históricos antes de guardar.');return;
+    }
+    amountKeys.forEach((key,i)=>{if(amounts[i]!==Number(sale[key]||0)) changes[key]=amounts[i];});
+    const next={...sale,...changes};
+    changes.profit=saleProfit(next);
+    if(sale.qty>0&&changes.total!==undefined) changes.unitPrice=cents(next.total/sale.qty)/100;
+  }
+  if(dateChanged) changes.date=date;
+  if(!Object.keys(changes).length){
+    if(changedOrigin) await saveSaleOrigin(id);
+    return;
+  }
   let origin;
   try{
-    await verifySaleEditor(3.4);
-    if(changedOrigin)origin=originForSave('es',sale);
+    await verifySaleEditor(dateChanged?3.5:3.4);
+    if(changedOrigin) origin=originForSave('es',sale);
   }catch(error){alert(error.message);return;}
-  const previous={...sale};
-  const amounts=[val('es-total'),val('es-delcost'),val('es-delcharged')].map(Number);
-  if(!validSaleAmounts(...amounts) || saleCostCents(sale)===null){alert('Revisa importes y costos históricos antes de guardar.');return;}
-  sale.customer = String(val('es-customer') || '').trim();
-  sale.phone = String(val('es-phone') || '').trim();
-  sale.deliveryCost = num('es-delcost') || 0;
-  sale.deliveryCharged = num('es-delcharged') || 0;
-  sale.total = num('es-total') || 0;
-  sale.zone = String(val('es-zone') || '').trim();
-
-  sale.profit = saleProfit(sale);
-  if(sale.qty>0) sale.unitPrice = cents(sale.total/sale.qty)/100;
-
+  Object.assign(sale,changes,origin);
   saveDB(false);
-  const y = window.scrollY;
-  renderView(currentView);   // actualiza la lista de fondo; el modal sigue abierto
-  window.scrollTo(0, y);
-  const changes={};
-  for(const key of ['customer','phone','zone','total','unitPrice','deliveryCost','deliveryCharged','profit']){
-    if(sale[key]!==previous[key])changes[key]=sale[key];
-  }
-  if(origin)Object.assign(sale,origin);
-  saveDB(false);
+  await syncRemote('editSaleDetails',{id,changes,origin});
+  if(dateChanged&&monthKey(date)!==monthKey(todayStr())) historySelectedMonth['ventas-hist']=monthKey(date);
   refreshSalesHistory();
+  const notice=qs('sales-restock-alert');
+  if(notice) notice.innerHTML=restockAlertHTML();
   const status=qs('es-saved-flag');
   if(status){status.textContent=isConnected()?'Guardado en este equipo · revisa la cola de Sheets.':'Cambios guardados.';flashSaved('es-saved-flag');}
-  await syncRemote('editSaleDetails',{id,changes,origin});
 }
 
 /* ============ STOCK ============ */
@@ -2305,59 +2315,122 @@ async function updateDeliveryStatus(saleId, newStatus){
   }
 }
 
-/* ============ CLIENTES (agrupado por teléfono: historial, LTV, nuevo vs recurrente) ============ */
-function normalizePhone(p){
-  return String(p||'').replace(/\D/g,''); // solo dígitos, para poder agrupar aunque el formato varíe
+/* ============ CLIENTES Y RECOMPRA ============ */
+function normalizePhone(phone){
+  const digits=String(phone||'').replace(/\D/g,'').replace(/^00/,'');
+  if(/^51[0-9]{9}$/.test(digits)) return digits.slice(2);
+  return digits.length>=7?digits:'';
+}
+
+function normalizeCustomerName(name){
+  return String(name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLowerCase().trim().replace(/\s+/g,' ');
 }
 
 const DORMANT_DAYS = 30;
 
-function daysBetween(dateStrA, dateStrB){
-  const a = new Date(dateStrA+'T00:00:00');
-  const b = new Date(dateStrB+'T00:00:00');
-  return Math.round((b-a) / 86400000);
+function daysBetween(dateA,dateB){
+  return Math.round((Date.parse(dateB+'T00:00:00Z')-Date.parse(dateA+'T00:00:00Z'))/86400000);
+}
+
+function customerGroups(excludeId){
+  const groups=new Map(), phonesByName=new Map(), unidentified=[];
+  const sales=DB.sales.filter(s=>s.id!==excludeId&&s.paymentStatus!=='Cancelado')
+    .map(s=>({sale:s,phone:normalizePhone(s.phone),name:normalizeCustomerName(s.customer)}));
+  for(const {phone,name} of sales){
+    if(!phone||!name) continue;
+    if(!phonesByName.has(name)) phonesByName.set(name,new Set());
+    phonesByName.get(name).add(phone);
+  }
+  for(const {sale,phone,name} of sales){
+    const known=phonesByName.get(name);
+    const resolved=phone||(known?.size===1?[...known][0]:'');
+    const key=resolved?'phone:'+resolved:name&&!known?'name:'+name:'';
+    if(!key){unidentified.push(sale);continue;}
+    if(!groups.has(key)) groups.set(key,{phone:resolved,sales:[]});
+    groups.get(key).sales.push(sale);
+  }
+  return {groups,phonesByName,unidentified};
+}
+
+function saleCoffeeGrams(sale){
+  if(sale.combo?.length){
+    return sum(sale.combo.map(line=>{
+      if(line.boxItemId) return 0;
+      const weight=Number(line.weightGrams)||Number(baseProductById(line.baseId)?.weightGrams)||0;
+      return weight*(line.boxLabel?Number(line.boxQty)||0:1);
+    }));
+  }
+  return (Number(productById(sale.productId)?.weightGrams)||0)*(Number(sale.qty)||0);
 }
 
 function computeCustomers(){
-  const withPhone = {};
-  const noPhone = [];
-  DB.sales.forEach(s=>{
-    const key = normalizePhone(s.phone);
-    if(!key){ noPhone.push(s); return; }
-    if(!withPhone[key]) withPhone[key] = [];
-    withPhone[key].push(s);
+  const {groups,unidentified}=customerGroups();
+  const today=todayStr(), contacts=new Map((DB.customer_contacts||[]).map(c=>[c.id,c.date]));
+  const configured=Number(getSetting('gramsPerDay'));
+  const gpd=configured>0?configured:20;
+  const customers=Array.from(groups.values(),({phone,sales})=>{
+    sales.sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.createdAt||0)-(b.createdAt||0)||a.id.localeCompare(b.id));
+    const first=sales[0], last=sales[sales.length-1];
+    const purchaseCount=sales.length, totalSpent=sum(sales.map(s=>s.total));
+    const totalProfit=sum(sales.map(s=>s.profit));
+    const daysSinceLast=daysBetween(last.date,today);
+    const coffeeSale=[...sales].reverse().find(s=>saleCoffeeGrams(s)>0);
+    const grams=coffeeSale?saleCoffeeGrams(coffeeSale):0;
+    const coffeeAge=coffeeSale?daysBetween(coffeeSale.date,today):NaN;
+    const daysLeft=grams>0&&coffeeAge>=0?Math.round(grams/gpd-coffeeAge):null;
+    const contacted=contacts.get(last.id)||'';
+    return {phone,displayPhone:[...sales].reverse().find(s=>normalizePhone(s.phone))?.phone||'',
+      name:[...sales].reverse().find(s=>String(s.customer||'').trim())?.customer||'',
+      sales,firstSale:first,lastSale:last,purchaseCount,totalSpent,totalProfit,daysSinceLast,daysLeft,contacted,
+      isRecurrent:purchaseCount>=2,isDormant:daysSinceLast>=DORMANT_DAYS,
+      needsRestock:daysLeft!==null&&daysLeft<=7&&coffeeAge<60,
+      avgTicket:totalSpent/purchaseCount};
   });
+  return {customers,unidentified};
+}
 
-  const today = todayStr();
-  const customers = Object.keys(withPhone).map(key=>{
-    const sales = withPhone[key].slice().sort((a,b)=> (a.date||'').localeCompare(b.date||'') || (a.createdAt||0)-(b.createdAt||0));
-    const first = sales[0];
-    const last = sales[sales.length-1];
-    const totalSpent = sum(sales.map(s=>s.total||0));
-    const totalProfit = sum(sales.map(s=>s.profit||0));
-    const purchaseCount = sales.length;
-    const daysSinceLast = daysBetween(last.date, today);
-    const isRecurrent = purchaseCount > 1;
-    const isDormant = daysSinceLast >= DORMANT_DAYS;
-    // Reposición: cuánto café compró la última vez y cuánto le dura (gramos por día = ajuste)
-    const lastProd = productById(last.productId);
-    const gramsLast = (Array.isArray(last.combo) && last.combo.length>0)
-      ? last.combo.length * 500
-      : ((lastProd && lastProd.weightGrams ? lastProd.weightGrams : 500) * (last.qty||1));
-    const gpd = Number(getSetting('gramsPerDay')) || 20;
-    const daysLeft = Math.round(gramsLast / gpd - daysSinceLast);
-    const needsRestock = daysLeft <= 7 && daysSinceLast < 60;
-    // el nombre más reciente no vacío (por si cambiaron cómo lo escribieron)
-    const nameCandidate = [...sales].reverse().find(s=>String(s.customer||'').trim())?.customer || '';
-    return {
-      phone: key, displayPhone: last.phone || first.phone, name: nameCandidate,
-      sales, firstSale: first, lastSale: last, totalSpent, totalProfit, purchaseCount,
-      daysSinceLast, isRecurrent, isDormant, gramsLast, daysLeft, needsRestock,
-      avgTicket: purchaseCount>0 ? totalSpent/purchaseCount : 0
-    };
-  });
+function updateSaleCustomer(){
+  const field=qs('sf-channel'), status=qs('sf-customer-status');
+  if(!field||!status) return;
+  const phone=normalizePhone(val('sf-phone')), name=normalizeCustomerName(val('sf-customer'));
+  const {groups,phonesByName}=customerGroups(qs('sf-date')?.dataset.order);
+  const phones=phonesByName.get(name);
+  const matched=phone?groups.get('phone:'+phone):null;
+  const byName=!phone&&phones?.size===1?groups.get('phone:'+[...phones][0]):groups.get('name:'+name);
+  const count=(matched||byName)?.sales.length||0;
+  status.textContent=count?'Recompra · '+count+' compra(s) previa(s)':'';
+  if(!field.dataset.manual&&!val('sf-origin')){
+    if(count&&field.value!==REPURCHASE_CHANNEL){
+      field.dataset.previousChannel=field.value;
+      field.value=REPURCHASE_CHANNEL;
+    }else if(!count&&field.dataset.previousChannel!==undefined){
+      field.value=field.dataset.previousChannel;
+      delete field.dataset.previousChannel;
+    }
+    toggleOriginField('sf');
+  }
+}
 
-  return { customers, noPhone };
+function restockAlertHTML(){
+  const pending=computeCustomers().customers.filter(c=>c.needsRestock&&!c.contacted)
+    .sort((a,b)=>a.daysLeft-b.daysLeft);
+  if(!pending.length) return '';
+  const names=pending.slice(0,3).map(c=>esc(c.name||c.displayPhone)).join(', ');
+  return `<div class="card" style="margin-bottom:14px;"><b>Reposición estimada · ${pending.length} pendiente(s)</b>
+    <p class="hint">${names}${pending.length>3?' y '+(pending.length-3)+' más':''}</p>
+    <button type="button" class="btn small secondary" onclick="clientesFilter='reponer'; switchView('clientes')">Ver clientes por contactar</button></div>`;
+}
+
+async function updateCustomerContact(id,contacted){
+  if(!computeCustomers().customers.some(c=>c.lastSale.id===id)) return;
+  const item={id,date:todayStr()};
+  DB.customer_contacts=(DB.customer_contacts||[]).filter(c=>c.id!==id);
+  if(contacted) DB.customer_contacts.push(item);
+  saveDB(false);
+  if(contacted) await syncRemote('upsertItem',{collection:'customer_contacts',item});
+  else await syncRemote('deleteItem',{collection:'customer_contacts',id});
+  renderClientes();
 }
 
 function customerKPIs(customers){
@@ -2385,34 +2458,37 @@ function setClientesFilter(f){
 }
 
 function renderClientes(){
-  const { customers, noPhone } = computeCustomers();
+  const { customers, unidentified } = computeCustomers();
+  const pending = customers.filter(c=>c.needsRestock&&!c.contacted);
   const k = customerKPIs(customers);
 
   let filtered = customers;
   if(clientesFilter==='nuevos') filtered = customers.filter(c=>!c.isRecurrent);
   else if(clientesFilter==='recurrentes') filtered = customers.filter(c=>c.isRecurrent);
+  else if(clientesFilter==='contactados') filtered = customers.filter(c=>c.contacted);
   else if(clientesFilter==='dormidos') filtered = customers.filter(c=>c.isDormant);
-  else if(clientesFilter==='reponer') filtered = customers.filter(c=>c.needsRestock);
+  else if(clientesFilter==='reponer') filtered = pending;
 
   // Orden: primero los más valiosos (mayor LTV), luego por última compra más reciente
   filtered = [...filtered].sort((a,b)=> b.totalSpent - a.totalSpent);
 
   const html = `
     <div class="grid grid-kpi">
-      <div class="card"><p class="kpi-label">Clientes únicos (con teléfono)</p><p class="kpi-value">${k.total}</p></div>
+      <div class="card"><p class="kpi-label">Clientes identificados</p><p class="kpi-value">${k.total}</p></div>
       <div class="card"><p class="kpi-label">% Recurrentes</p><p class="kpi-value ${k.pctRecurrentes>=20?'green':'gold'}">${k.pctRecurrentes.toFixed(0)}%</p><p class="kpi-sub">${k.recurrentes} de ${k.total} han comprado 2+ veces</p></div>
       <div class="card"><p class="kpi-label">LTV promedio</p><p class="kpi-value">${money(k.avgLTV)}</p><p class="kpi-sub">Gasto histórico promedio por cliente</p></div>
-      <div class="card"><p class="kpi-label">Reponer pronto</p><p class="kpi-value ${customers.filter(c=>c.needsRestock).length>0?'gold':''}">${customers.filter(c=>c.needsRestock).length}</p><p class="kpi-sub">Se les acaba el café en ≤ 7 días</p></div>
+      <div class="card"><p class="kpi-label">Reponer pronto</p><p class="kpi-value ${pending.length>0?'gold':''}">${pending.length}</p><p class="kpi-sub">Se les acaba el café en ≤ 7 días</p></div>
       <div class="card"><p class="kpi-label">Clientes dormidos (${DORMANT_DAYS}+ días)</p><p class="kpi-value ${k.dormidos>0?'red':'green'}">${k.dormidos}</p><p class="kpi-sub">Candidatos a reactivar</p></div>
     </div>
 
-    ${noPhone.length>0 ? `<div class="hint" style="margin-top:-10px;">ℹ️ ${noPhone.length} venta(s) sin teléfono registrado no se pudieron agrupar por cliente.</div>` : ''}
+    ${unidentified.length ? `<div class="hint">${unidentified.length} venta(s) sin datos suficientes para identificar al cliente.</div>` : ''}
 
     <div class="toolbar" style="margin-top:16px;">
       <button class="btn small ${clientesFilter==='todos'?'':'secondary'}" onclick="setClientesFilter('todos')">Todos (${customers.length})</button>
       <button class="btn small ${clientesFilter==='nuevos'?'':'secondary'}" onclick="setClientesFilter('nuevos')">Nuevos (${customers.filter(c=>!c.isRecurrent).length})</button>
-      <button class="btn small ${clientesFilter==='recurrentes'?'':'secondary'}" onclick="setClientesFilter('recurrentes')">Recurrentes (${k.recurrentes})</button>
-      <button class="btn small ${clientesFilter==='reponer'?'':'secondary'}" onclick="setClientesFilter('reponer')">Reponer (${customers.filter(c=>c.needsRestock).length})</button>
+      <button class="btn small ${clientesFilter==='recurrentes'?'':'secondary'}" onclick="setClientesFilter('recurrentes')">Cartera · 2+ compras (${k.recurrentes})</button>
+      <button class="btn small ${clientesFilter==='reponer'?'':'secondary'}" onclick="setClientesFilter('reponer')">Reponer (${pending.length})</button>
+      <button class="btn small ${clientesFilter==='contactados'?'':'secondary'}" onclick="setClientesFilter('contactados')">Contactados (${customers.filter(c=>c.contacted).length})</button>
       <button class="btn small ${clientesFilter==='dormidos'?'':'secondary'}" onclick="setClientesFilter('dormidos')">Dormidos (${k.dormidos})</button>
     </div>
     <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
@@ -2423,15 +2499,17 @@ function renderClientes(){
 
     ${filtered.length===0 ? `<div class="empty">No hay clientes en este filtro.</div>` : `
     <div class="acc-list">
-      ${filtered.map((c,idx)=>{
-        const rowId = 'cliente-'+c.phone;
+      ${filtered.map(c=>{
+        const customerIndex=customers.indexOf(c);
+        const rowId='cliente-'+customerIndex;
         return `<div class="acc-item" id="${rowId}">
           <div class="acc-head" onclick="toggleAccordion('${rowId}')">
             <span class="acc-summary">
               <span class="acc-main">${esc(c.name||'Sin nombre')}</span>
-              <span class="acc-sub">📱 ${esc(c.displayPhone)}</span>
+              <span class="acc-sub">📱 ${esc(c.displayPhone||'Sin teléfono')}</span>
               ${c.isRecurrent ? '<span class="pill green">Recurrente</span>' : '<span class="pill gold">Nuevo</span>'}
-              ${c.needsRestock ? '<span class="pill gold">Reponer pronto</span>' : ''}
+              ${c.needsRestock&&!c.contacted ? '<span class="pill gold">Reponer pronto</span>' : ''}
+              ${c.contacted ? '<span class="pill green">Contactado '+fmtDate(c.contacted)+'</span>' : ''}
               ${c.isDormant ? '<span class="pill red">Dormido</span>' : ''}
               <span class="acc-amt">${money(c.totalSpent)}</span>
             </span>
@@ -2443,10 +2521,13 @@ function renderClientes(){
               <div class="acc-field"><label>Ticket promedio</label><div>${money(c.avgTicket)}</div></div>
               <div class="acc-field"><label>Ganancia generada</label><div style="color:${c.totalProfit>=0?COLORS.green:COLORS.red};font-weight:600;">${money(c.totalProfit)}</div></div>
               <div class="acc-field"><label>Primera compra</label><div>${fmtDate(c.firstSale.date)} — ${esc(c.firstSale.productName||'—')}</div></div>
-              <div class="acc-field"><label>Última compra</label><div>${fmtDate(c.lastSale.date)} (hace ${c.daysSinceLast} día${c.daysSinceLast===1?'':'s'})</div></div>
-              <div class="acc-field"><label>Café restante estimado</label><div>${c.daysLeft>0 ? 'Le alcanza ~'+c.daysLeft+' día(s) más' : 'Ya debería habérsele acabado (hace ~'+Math.abs(c.daysLeft)+' día(s))'}</div></div>
+              <div class="acc-field"><label>Última compra</label><div>${fmtDate(c.lastSale.date)} (${Number.isFinite(c.daysSinceLast)&&c.daysSinceLast>=0?'hace '+c.daysSinceLast+' día(s)':'fecha por revisar'})</div></div>
+              <div class="acc-field"><label>Café restante estimado</label><div>${c.daysLeft===null?'Sin peso confirmado':c.daysLeft>0 ? 'Le alcanza ~'+c.daysLeft+' día(s) más' : 'Ya debería habérsele acabado (hace ~'+Math.abs(c.daysLeft)+' día(s))'}</div></div>
             </div>
-            <div class="acc-actions"><a class="btn small" href="${waLink(c.phone, c.name)}" target="_blank" rel="noopener" style="text-decoration:none;display:inline-flex;align-items:center;">💬 Escribir por WhatsApp</a></div>
+            <div class="acc-actions">
+              ${c.phone?`<a class="btn small" href="${waLink(c.phone, c.name)}" target="_blank" rel="noopener" style="text-decoration:none;">Escribir por WhatsApp</a>`:''}
+              <button type="button" class="btn small secondary" data-sale-id="${esc(c.lastSale.id)}" onclick="this.disabled=true; updateCustomerContact(this.dataset.saleId,${!c.contacted}).finally(()=>this.disabled=false)">${c.contacted?'Deshacer contacto':'Ya le escribí'}</button>
+            </div>
             <label style="margin-top:4px;">Historial de compras</label>
             <div class="table-wrap" style="margin-top:6px;">
               <table>
@@ -4654,6 +4735,8 @@ function reviewOrder(o){
   set('customer',d.cliente);set('phone',d.telefono);set('zone',d.direccion||d.destino);
   set('delcharged',d['envio cobrado']);set('delcost',d.costo);
   set('channel',d.canal||(d.anuncio?META_CHANNEL:'WhatsApp Directo'));toggleOriginField('sf');if(val('sf-channel')===META_CHANNEL)set('origin',d.anuncio||'');set('dispatch',d.entrega==='Provincia'?'provincia':'lima');
+  if(d.canal||d.anuncio) qs('sf-channel').dataset.manual='1';
+  updateSaleCustomer();
   set('payment',(d.entrega!=='Provincia'&&d.cobro==='Pagado')||Number(d['total con envio'])>0&&cents(d['abono verificado'])===cents(d['total con envio'])?'Pagado':'Pendiente');
   const heading=qs('view-ventas').querySelector('.section-title');heading.textContent='Confirmar pedido '+o.id+' · '+(d.producto||'Selecciona producto');
   const button=qs('view-ventas').querySelector('button[onclick*="addSale"]');button.textContent='Confirmar y registrar venta';
